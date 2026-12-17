@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -f "$1" || "$1" != *.dmg ]]; then
+  echo "Expected exactly one macOS disk image" >&2
+  exit 1
+fi
+
+dmg=$1
+mount_point=$(mktemp -d)
+trap 'rmdir "$mount_point"' EXIT
+hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$dmg"
+trap 'hdiutil detach "$mount_point"' EXIT
+
+app="Clash Verge.app"
+codesign --verify --deep --strict --verbose=2 "$mount_point/$app"
+# Ship the same signed app in both release formats.
+COPYFILE_DISABLE=1 tar -czf "${dmg%.dmg}.app.tar.gz" -C "$mount_point" "$app"

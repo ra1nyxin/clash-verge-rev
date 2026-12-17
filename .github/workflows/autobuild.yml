@@ -187,7 +187,8 @@ jobs:
       - name: Release ${{ env.TAG_CHANNEL }} Version
         run: pnpm release-version autobuild-latest
 
-      - name: Tauri build for Windows-macOS-Linux
+      - name: Tauri build for Windows and Linux
+        if: runner.os != 'macOS'
         uses: tauri-apps/tauri-action@v1
         timeout-minutes: 90
         env:
@@ -202,6 +203,25 @@ jobs:
           prerelease: true
           tauriScript: pnpm
           args: --target ${{ matrix.target }}
+
+      - name: Build macOS bundles
+        if: runner.os == 'macOS'
+        timeout-minutes: 90
+        run: pnpm tauri build --target ${{ matrix.target }}
+
+      - name: Verify macOS disk image and prepare app archive
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/verify-macos-app target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+
+      - name: Upload verified macOS assets
+        if: runner.os == 'macOS'
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dmg=(target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
+          bash .github/scripts/retry-command --timeout-seconds 600 -- \
+            gh release upload "$TAG_NAME" "${dmg[0]}" "${dmg[0]%.dmg}.app.tar.gz" --clobber
 
   autobuild-arm-linux:
     name: Autobuild ARM Linux
