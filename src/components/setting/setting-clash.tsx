@@ -54,9 +54,12 @@ const SettingClash = ({ onError }: Props) => {
   } = useQuery({
     queryKey: ['getDnsOverride'],
     queryFn: () =>
-      invoke<{ uid: string; enabled: boolean; source: string | null } | null>(
-        'get_dns_override',
-      ),
+      invoke<{
+        uid: string
+        enabled: boolean
+        pinned: boolean
+        source: string | null
+      } | null>('get_dns_override'),
     revalidateOnMount: true,
   })
 
@@ -145,6 +148,9 @@ const SettingClash = ({ onError }: Props) => {
 
       <SettingItem
         label={t('settings.sections.clash.form.fields.dnsOverwrite')}
+        secondary={
+          dnsOverride?.pinned ? t('settings.dnsPrivacy.pinned') : undefined
+        }
         extra={
           <TooltipIcon
             icon={SettingsRounded}

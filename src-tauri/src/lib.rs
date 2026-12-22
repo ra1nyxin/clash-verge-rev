@@ -5,6 +5,7 @@ mod cmd;
 pub mod config;
 mod constants;
 mod core;
+mod dns_privacy;
 mod enhance;
 mod feat;
 mod module;
@@ -164,6 +165,9 @@ mod app_init {
             cmd::sync_tray_proxy_selection,
             cmd::record_selected_node,
             cmd::forget_selected_node,
+            cmd::dns_privacy::get_dns_privacy_preview,
+            cmd::dns_privacy::apply_dns_privacy,
+            cmd::dns_privacy::probe::probe_dns_privacy,
             cmd::save_dns_config,
             cmd::take_dns_override_notice,
             cmd::get_dns_override,

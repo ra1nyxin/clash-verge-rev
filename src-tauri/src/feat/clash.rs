@@ -94,6 +94,7 @@ where
 
 /// Propagates mihomo PATCH failures so the frontend can roll back its optimistic mode.
 pub async fn change_clash_mode(mode: String) -> Result<(), String> {
+    let config_write = Config::lock_config_write().await;
     let mut mapping = Mapping::new();
     mapping.insert(Value::from("mode"), Value::from(mode.as_str()));
     let json_value = serde_json::json!({
@@ -114,6 +115,7 @@ pub async fn change_clash_mode(mode: String) -> Result<(), String> {
         logging!(error, Type::Core, "failed to save clash mode {mode}: {error}");
         return Err(error);
     }
+    drop(config_write);
     handle::Handle::refresh_clash();
     tray::Tray::global().update_menu_and_icon().await;
 

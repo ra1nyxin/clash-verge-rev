@@ -5,6 +5,7 @@ import { DialogRef, Switch, TooltipIcon } from '@/components/base'
 import ProxyControlSwitches from '@/components/shared/proxy-control-switches'
 import { useVerge } from '@/hooks/use-verge'
 
+import { DnsPrivacy } from './mods/dns-privacy'
 import { GuardState } from './mods/guard-state'
 import { SettingList, SettingItem } from './mods/setting-comp'
 import { SysproxyViewer } from './mods/sysproxy-viewer'
@@ -47,6 +48,7 @@ const SettingSystem = ({ onError }: Props) => {
         onError={onError}
       />
 
+      <DnsPrivacy openTun={() => tunRef.current?.open()} />
       <SettingItem label={t('settings.sections.system.fields.autoLaunch')}>
         <GuardState
           value={enable_auto_launch ?? false}

@@ -96,6 +96,7 @@ pub mod app;
 mod app_update;
 pub mod backup;
 pub mod clash;
+pub mod dns_privacy;
 pub mod lightweight;
 pub mod listener;
 pub mod media_unlock_checker;

@@ -39,6 +39,7 @@ struct ConfigValues {
     socks_enabled: bool,
     http_enabled: bool,
     enable_dns_settings: bool,
+    pinned_dns: Option<Mapping>,
     enable_external_controller: bool,
     #[cfg(not(target_os = "windows"))]
     redir_enabled: bool,
@@ -151,6 +152,7 @@ async fn get_config_values() -> ConfigValues {
         socks_enabled,
         http_enabled,
         enable_dns_settings,
+        pinned_dns: None,
         enable_external_controller,
         #[cfg(not(target_os = "windows"))]
         redir_enabled,
@@ -731,37 +733,30 @@ fn ensure_fake_ip_range6(dns: &mut Mapping) {
     }
 }
 
-async fn apply_dns_settings(mut config: Mapping, enable_dns_settings: bool) -> Mapping {
-    if enable_dns_settings && let Ok(app_dir) = dirs::app_home_dir() {
-        let dns_path = app_dir.join(constants::files::DNS_CONFIG);
-
-        if dns_path.exists()
-            && let Ok(dns_yaml) = fs::read_to_string(&dns_path).await
-            && let Ok(dns_config) = serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(&dns_yaml)
-        {
-            if let Some(hosts_value) = dns_config.get("hosts")
-                && hosts_value.is_mapping()
-            {
-                config.insert("hosts".into(), hosts_value.clone());
-                logging!(info, Type::Core, "apply hosts configuration");
-            }
-
-            if let Some(dns_value) = dns_config.get("dns") {
-                if let Some(dns_mapping) = dns_value.as_mapping() {
-                    let mut dns_mapping = dns_mapping.clone();
-                    ensure_fake_ip_range6(&mut dns_mapping);
-                    config.insert("dns".into(), dns_mapping.into());
-                    logging!(info, Type::Core, "apply dns_config.yaml (dns section)");
-                }
-            } else {
-                let mut dns_config = dns_config;
-                ensure_fake_ip_range6(&mut dns_config);
-                config.insert("dns".into(), dns_config.into());
-                logging!(info, Type::Core, "apply dns_config.yaml");
-            }
-        }
+async fn apply_dns_settings(mut config: Mapping, pinned: Option<Mapping>) -> Mapping {
+    let mut template = if let Some(snapshot) = pinned {
+        snapshot
+    } else {
+        let Ok(home) = dirs::app_home_dir() else { return config };
+        let Ok(text) = fs::read_to_string(home.join(constants::files::DNS_CONFIG)).await else {
+            return config;
+        };
+        let Ok(shared) = serde_yaml_ng::from_str::<Mapping>(&text) else {
+            return config;
+        };
+        shared
+    };
+    if let Some(hosts @ Value::Mapping(_)) = template.remove("hosts") {
+        config.insert("hosts".into(), hosts);
     }
-
+    // Legacy templates store DNS fields alongside hosts.
+    let mut dns = match template.remove("dns") {
+        Some(Value::Mapping(dns)) => dns,
+        None => template,
+        Some(_) => return config,
+    };
+    ensure_fake_ip_range6(&mut dns);
+    config.insert("dns".into(), dns.into());
     config
 }
 
@@ -775,6 +770,7 @@ pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, 
         match store.resolve(uid, &profile.config).await {
             Ok(state) => {
                 state.notify_if_disabled();
+                cfg_vals.pinned_dns = state.pinned;
                 state.enabled
             }
             Err(error) => {
@@ -800,6 +796,7 @@ async fn generate_runtime_config(
         socks_enabled,
         http_enabled,
         enable_dns_settings,
+        pinned_dns,
         enable_external_controller,
         #[cfg(not(target_os = "windows"))]
         redir_enabled,
@@ -836,7 +833,11 @@ async fn generate_runtime_config(
 
     let config = apply_builtin_scripts(config, clash_core, enable_builtin).await;
     let config = use_tun(config, enable_tun);
-    let mut config = apply_dns_settings(config, enable_dns_settings).await;
+    let mut config = if enable_dns_settings {
+        apply_dns_settings(config, pinned_dns).await
+    } else {
+        config
+    };
 
     disable_inherited_checks(&mut config);
 
@@ -1571,6 +1572,25 @@ mod tests {
         assert!(snapshot.contains_key("mixed-port"));
         assert!(!snapshot.contains_key("secret"));
         assert!(!snapshot.contains_key("allow-lan"));
+    }
+
+    #[tokio::test]
+    async fn runtime_applies_pinned_dns_before_local_overrides() {
+        let mut profile = super::ProfileItems {
+            config: mapping("{dns: {enable: false}, hosts: {corp: 127.0.0.2}}"),
+            ..Default::default()
+        };
+        profile.global_merge.data = ChainType::Merge(mapping("{dns: {prefer-h3: true, ipv6: true}}"));
+        let values = super::ConfigValues {
+            enable_dns_settings: true,
+            pinned_dns: Some(mapping("{dns: {enable: true, ipv6: false}, hosts: {corp: 127.0.0.1}}")),
+            ..Default::default()
+        };
+        let (runtime, _, _) = super::generate_runtime_config(profile, values).await;
+        assert_eq!(runtime["hosts"]["corp"], "127.0.0.1");
+        assert_eq!(runtime["dns"]["enable"], true);
+        assert_eq!(runtime["dns"]["ipv6"], false);
+        assert_eq!(runtime["dns"]["prefer-h3"], true);
     }
 
     #[tokio::test]
