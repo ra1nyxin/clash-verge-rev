@@ -10,9 +10,11 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+
 import { BaseDialog } from '@/components/base/base-dialog'
 import { TooltipIcon } from '@/components/base/base-tooltip-icon'
 import { openExternalUrl } from '@/utils/open-external-url'
+
 import { SettingItem } from './setting-comp'
 
 type Label =
@@ -45,9 +47,9 @@ export function SubscriptionSyncSetting() {
   const [failed, setFailed] = useState(false)
   const [auth, setAuth] = useState(false)
   const [pending, setPending] = useState<keyof typeof confirmations>()
-  const running = useRef(false)
+  const runningRef = useRef(false)
   const cancel = () => {
-    if (!running.current) setPending(undefined)
+    if (!runningRef.current) setPending(undefined)
   }
   const [token, setToken] = useState('')
   const [password, setPassword] = useState('')
@@ -84,13 +86,13 @@ export function SubscriptionSyncSetting() {
     setPending(undefined)
   }
   const close = () => {
-    if (running.current || pending) return
+    if (runningRef.current || pending) return
     clear()
     setOpen(false)
   }
   const run = async (action: Action) => {
-    if (running.current || (pending && action.kind !== pending)) return
-    running.current = true
+    if (runningRef.current || (pending && action.kind !== pending)) return
+    runningRef.current = true
     setActive(action.kind)
     try {
       const result = await request(action)
@@ -100,7 +102,7 @@ export function SubscriptionSyncSetting() {
       setStatus({ state: 'storage', bound: !!bound, choices: [] })
       clear()
     } finally {
-      running.current = false
+      runningRef.current = false
       setActive(undefined)
     }
   }

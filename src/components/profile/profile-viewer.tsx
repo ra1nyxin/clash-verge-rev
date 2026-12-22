@@ -178,6 +178,7 @@ export function ProfileViewer({ onChange, ref }: ProfileViewerProps) {
               if (!form.uid) {
                 throw new Error(
                   t('profiles.modals.profileForm.errors.uidMissing'),
+                  { cause: error },
                 )
               }
               await patchProfile(form.uid, retryItem)
