@@ -135,6 +135,11 @@ impl Sync {
         Ok(())
     }
 
+    fn save_conflict(&self, binding: &mut Binding, local: String, version: String) -> Result<()> {
+        binding.conflict = Some(Conflict { local, version });
+        self.save(binding)
+    }
+
     async fn execute(&self, action: Action) -> Status {
         if matches!(action, Action::Status) {
             let previous = self.last.lock().await.clone();
@@ -275,11 +280,7 @@ impl Sync {
                     && snapshot.parent != remote.previous
                     && binding.version.as_ref() != Some(&remote.version);
                 if raced && !confirm {
-                    binding.conflict = Some(Conflict {
-                        local: hash,
-                        version: remote.version,
-                    });
-                    self.save(&binding)?;
+                    self.save_conflict(&mut binding, hash, remote.version)?;
                     return Ok(State::Conflict);
                 }
                 let automatic = !resolving && binding.conflict.is_none();
@@ -300,11 +301,7 @@ impl Sync {
                     self.upload(&mut binding, &api, &credentials, remote, local, hash)
                         .await?
                 } else {
-                    binding.conflict = Some(Conflict {
-                        local: hash,
-                        version: remote.version,
-                    });
-                    self.save(&binding)?;
+                    self.save_conflict(&mut binding, hash, remote.version)?;
                     return Ok(State::Conflict);
                 }
             }
@@ -382,21 +379,13 @@ impl Sync {
         let head = api.read(&remote.id).await?;
         if head.version != remote.version || head.body != remote.body {
             credentials.open(&head.body).map_err(|_| State::Decrypt)?;
-            binding.conflict = Some(Conflict {
-                local: hash,
-                version: head.version,
-            });
-            self.save(binding)?;
+            self.save_conflict(binding, hash, head.version)?;
             return Err(State::Conflict);
         }
         let written = api.update(&head, &cipher).await?;
         if written.previous.as_ref() != Some(&head.version) {
             // Leave the old baseline intact. Both ciphertexts remain in Gist history.
-            binding.conflict = Some(Conflict {
-                local: hash,
-                version: written.version,
-            });
-            self.save(binding)?;
+            self.save_conflict(binding, hash, written.version)?;
             return Err(State::Conflict);
         }
         Ok(written)
