@@ -22,15 +22,18 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const RELEASE_VERSION_URL: &str = "https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt";
-const RELEASE_DOWNLOAD_URL: &str = "https://github.com/MetaCubeX/mihomo/releases/download";
+mod install;
+mod release;
+use release::StableRelease;
+
+const RELEASE_VERSION_URL: &str = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest";
 const VERSION_TIMEOUT_SECS: u64 = 20;
 const PACKAGE_TIMEOUT_SECS: u64 = 300;
 /// Well above any real core package, low enough that a wrong response cannot exhaust memory.
 const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 
 static STAGING_GENERATION: AtomicU64 = AtomicU64::new(0);
-/// `.rollback` and `.old` are fixed paths, so two upgrades must not overlap.
+/// Serialize upgrades, including the prompt and any recovery.
 static UPGRADE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, serde::Serialize)]
@@ -46,20 +49,18 @@ pub async fn upgrade_core(force: bool) -> Result<CoreUpgradeReport> {
     let core = Config::verge().await.latest_arc().get_valid_clash_core();
     let target = managed_core_path(&core)?;
 
-    // A core already broken by the in-place updater cannot report a version; upgrading is the repair.
-    let installed = read_core_version(&target).unwrap_or_else(|error| {
-        logging!(warn, Type::Core, "core upgrade: unreadable installed core: {error:#}");
-        std::string::String::new()
-    });
+    // Read the live process. A swapped sibling must never be executed just to discover its version.
+    let installed = running_version().await.unwrap_or_default();
 
-    let (proxy, latest) = resolve_latest_version().await?;
+    let (proxy, release) = resolve_latest_version().await?;
+    let latest = release.version.clone();
     logging!(
         info,
         Type::Core,
         "core upgrade: {core} installed={installed:?} latest={latest:?} via {proxy:?}"
     );
 
-    if !force && installed == latest {
+    if !force && installed == latest && target.is_file() {
         return Ok(CoreUpgradeReport {
             upgraded: false,
             from: installed,
@@ -67,47 +68,52 @@ pub async fn upgrade_core(force: bool) -> Result<CoreUpgradeReport> {
         });
     }
 
-    let package = download_package(proxy, &latest).await?;
-    let staged = stage_core(&target, &package, &latest)?;
+    let package = download_package(proxy, &release).await?;
+    let staged = stage_core(&target, &package, &latest).map_err(|err| {
+        if err
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            err.context("Cannot write the application directory. Update Clash Verge with an authorized installer")
+        } else {
+            err
+        }
+    })?;
 
-    // A hard link keeps the previous core reachable without touching the inode the running
-    // core executes from, so publishing below stays one atomic rename.
-    let rollback = target.with_file_name(format!(".{core}.rollback"));
-    let _ = std::fs::remove_file(&rollback);
-    // Nothing to roll back to when the core we are replacing could not report a version.
-    let restorable = !installed.is_empty() && std::fs::hard_link(&target, &rollback).is_ok();
-
-    let mut result = staged.publish(&target);
-    if result.is_ok() {
-        result = CoreManager::global()
-            .restart_core()
-            .await
-            .context("core replaced but failed to restart");
+    let manager = CoreManager::global();
+    let service_mode = matches!(*manager.get_running_mode(), RunningMode::Service);
+    if service_mode {
+        // The rollback file might itself be re-approved. Reject drift before taking the backup.
+        crate::core::service::SERVICE_MANAGER.confirm_ready().await?;
     }
-
-    if let Err(error) = result {
-        // Put the previous core back when its file is gone or its process is down. A failure
-        // after the new core started must keep the new file instead.
-        let core_is_down = matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning);
-        if restorable && (core_is_down || !target.exists()) && std::fs::rename(&rollback, &target).is_ok() {
-            logging!(warn, Type::Core, "core upgrade: rolled back to {installed:?}");
-            if core_is_down {
-                let _ = CoreManager::global().restart_core().await;
+    let service_installed =
+        service_mode || tokio::task::spawn_blocking(crate::core::service::trusted_service_evidence).await??;
+    anyhow::ensure!(
+        manager.try_start_config_update(),
+        "configuration update is already running"
+    );
+    scopeguard::defer! { manager.finish_config_update(); }
+    install::install(
+        &target,
+        &staged.path,
+        &latest,
+        service_installed,
+        || crate::core::service::stage_approved_core(&target),
+        || async {
+            if service_mode {
+                crate::core::service::SERVICE_MANAGER.confirm_ready().await?;
             }
-        }
-        // Renaming one hard link over the other succeeds without consuming the name.
-        let _ = std::fs::remove_file(&rollback);
-        // Redundant once the rollback link exists; without one it is the only copy left.
-        #[cfg(windows)]
-        if restorable {
-            let _ = std::fs::remove_file(target.with_extension("old"));
-        }
-        return Err(error);
-    }
-    let _ = std::fs::remove_file(&rollback);
-    // The displaced core could not be deleted while it was still executing.
-    #[cfg(windows)]
-    let _ = std::fs::remove_file(target.with_extension("old"));
+            manager
+                .restart_core_during_config_update()
+                .await
+                .context("core replaced but failed to restart")?;
+            if service_mode && !matches!(*manager.get_running_mode(), RunningMode::Service) {
+                bail!("service mode was lost while restarting the core");
+            }
+            running_version().await
+        },
+    )
+    .await?;
 
     logging!(info, Type::Core, "core upgrade: {core} now at {latest}");
     Ok(CoreUpgradeReport {
@@ -115,6 +121,16 @@ pub async fn upgrade_core(force: bool) -> Result<CoreUpgradeReport> {
         from: installed,
         to: latest,
     })
+}
+
+async fn running_version() -> Result<String> {
+    let actual = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::core::handle::Handle::mihomo().get_version(),
+    )
+    .await
+    .context("timed out checking the running Mihomo version")??;
+    Ok(actual.version)
 }
 
 /// The sidecar next to the app executable. On macOS development builds the Service runs a
@@ -125,13 +141,6 @@ fn managed_core_path(core: &str) -> Result<PathBuf> {
         .context("failed to locate the current executable")?
         .with_file_name(format!("{core}{extension}"));
     Ok(path)
-}
-
-/// Pins the package to the resolved version, so a release moving on mid-upgrade cannot 404.
-fn package_url(version: &str) -> Result<std::string::String> {
-    let asset = asset_base_name()?;
-    let extension = if cfg!(windows) { "zip" } else { "gz" };
-    Ok(format!("{RELEASE_DOWNLOAD_URL}/{version}/{asset}-{version}.{extension}"))
 }
 
 /// Mirrors the asset map in `scripts/prebuild.mjs` so an upgrade keeps the build variant
@@ -168,50 +177,30 @@ fn asset_base_name() -> Result<&'static str> {
 }
 
 /// Returns the proxy that reached GitHub so the package download reuses it.
-async fn resolve_latest_version() -> Result<(ProxyType, std::string::String)> {
-    let url = RELEASE_VERSION_URL.to_owned();
+async fn resolve_latest_version() -> Result<(ProxyType, StableRelease)> {
+    let asset = asset_base_name()?;
+    let extension = if cfg!(windows) { "zip" } else { "gz" };
     let mut last_error = None;
-
     for proxy in [ProxyType::Localhost, ProxyType::System, ProxyType::None] {
-        let attempt = NetworkManager::new()
-            .get(&url, proxy, Some(VERSION_TIMEOUT_SECS), None, false)
-            .await;
-
-        match attempt {
-            Ok(response) if response.status().is_success() => {
-                // An error page answered with 200 must not become a version, nor reach the URL.
-                let version = response.text().trim().to_owned();
-                if !is_usable_version(&version) {
-                    last_error = Some(anyhow!("{url} returned an unusable version"));
-                    continue;
-                }
-                return Ok((proxy, version));
-            }
-            Ok(response) => last_error = Some(anyhow!("{url} returned status {}", response.status())),
-            Err(error) => last_error = Some(error.context(format!("{proxy:?} could not reach {url}"))),
+        let result = NetworkManager::new()
+            .get_bytes(RELEASE_VERSION_URL, proxy, Some(VERSION_TIMEOUT_SECS), 2 * 1024 * 1024)
+            .await
+            .and_then(|data| StableRelease::parse(&serde_json::from_slice(&data)?, asset, extension));
+        match result {
+            Ok(release) => return Ok((proxy, release)),
+            Err(error) => last_error = Some(error.context(format!("{proxy:?}: failed to resolve Mihomo Stable"))),
         }
     }
-
-    Err(last_error.unwrap_or_else(|| anyhow!("failed to read the latest core version from {url}")))
+    Err(last_error.unwrap_or_else(|| anyhow!("failed to read the latest core version")))
 }
 
-/// Keeps error pages, and anything that could steer the package URL, out of the version.
-fn is_usable_version(version: &str) -> bool {
-    version.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && version.len() <= 64
-        && version
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-}
-
-async fn download_package(proxy: ProxyType, version: &str) -> Result<Vec<u8>> {
-    let url = package_url(version)?;
-    logging!(info, Type::Core, "core upgrade: downloading {url}");
-
-    NetworkManager::new()
-        .get_bytes(&url, proxy, Some(PACKAGE_TIMEOUT_SECS), MAX_PACKAGE_BYTES)
+async fn download_package(proxy: ProxyType, release: &StableRelease) -> Result<Vec<u8>> {
+    let bytes = NetworkManager::new()
+        .get_bytes(&release.url, proxy, Some(PACKAGE_TIMEOUT_SECS), MAX_PACKAGE_BYTES)
         .await
-        .with_context(|| format!("failed to download {url}"))
+        .with_context(|| format!("failed to download {}", release.url))?;
+    release.verify(&bytes)?;
+    Ok(bytes)
 }
 
 /// A staged core that is removed unless publishing renamed it away.
@@ -310,44 +299,6 @@ fn unpack(package: &[u8], out: &mut File) -> Result<()> {
     Ok(())
 }
 
-impl StagedCore {
-    #[cfg(not(windows))]
-    fn publish(self, target: &Path) -> Result<()> {
-        std::fs::rename(&self.path, target)
-            .with_context(|| format!("failed to publish the core to {}", target.display()))
-    }
-
-    #[cfg(windows)]
-    fn publish(self, target: &Path) -> Result<()> {
-        if std::fs::rename(&self.path, target).is_ok() {
-            return Ok(());
-        }
-
-        // A running executable cannot be replaced on Windows, but it can be moved aside.
-        let displaced = target.with_extension("old");
-        let _ = std::fs::remove_file(&displaced);
-        std::fs::rename(target, &displaced)
-            .with_context(|| format!("failed to move the running core aside from {}", target.display()))?;
-
-        if let Err(error) = std::fs::rename(&self.path, target) {
-            // Say where the old core went when it cannot be put back either.
-            return match std::fs::rename(&displaced, target) {
-                Ok(()) => Err(error).with_context(|| format!("failed to publish the core to {}", target.display())),
-                Err(restore) => Err(error).with_context(|| {
-                    format!(
-                        "failed to publish the core to {} and to restore it from {}: {restore}",
-                        target.display(),
-                        displaced.display()
-                    )
-                }),
-            };
-        }
-
-        let _ = std::fs::remove_file(&displaced);
-        Ok(())
-    }
-}
-
 /// Keeps the `-v` probe and codesign from flashing a console window.
 #[cfg(windows)]
 fn new_command(program: impl AsRef<OsStr>) -> Command {
@@ -381,36 +332,4 @@ fn read_core_version(path: &Path) -> Result<std::string::String> {
         .nth(2)
         .map(str::to_owned)
         .with_context(|| format!("unexpected version output from {}: {stdout}", path.display()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{is_usable_version, package_url};
-
-    #[test]
-    fn only_plain_version_tokens_reach_the_package_url() {
-        assert!(is_usable_version("v1.19.30"));
-        assert!(is_usable_version("alpha-c0e43eb"));
-        for rejected in [
-            "",
-            ".",
-            "..",
-            "/etc/passwd",
-            "v1.19.30 extra",
-            "<html>nope</html>",
-            &"v".repeat(65),
-        ] {
-            assert!(!is_usable_version(rejected), "accepted {rejected:?}");
-        }
-    }
-
-    #[test]
-    fn package_urls_pin_the_resolved_version() {
-        let release = package_url("v1.19.30").unwrap_or_default();
-        assert!(release.contains("/releases/download/v1.19.30/"), "{release}");
-        assert!(
-            release.ends_with("-v1.19.30.gz") || release.ends_with("-v1.19.30.zip"),
-            "{release}"
-        );
-    }
 }

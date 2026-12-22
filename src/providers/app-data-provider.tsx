@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   getBaseConfig,
   getRuleProviders,
@@ -8,12 +8,8 @@ import {
 import { useClashInfo, useRuntimeConfig } from '@/hooks/use-clash'
 import { runStateQueryKey } from '@/hooks/use-system-state'
 import { useVerge } from '@/hooks/use-verge'
-import {
-  getAppUptime,
-  getProxyView,
-  getRuntimeState,
-  getSystemProxy,
-} from '@/services/cmds'
+import { useVisibility } from '@/hooks/use-visibility'
+import { getProxyView, getRuntimeState, getSystemProxy } from '@/services/cmds'
 import delayManager from '@/services/delay'
 import { subscribeVergeEvents } from '@/services/events'
 import { revalidateQueries, useQuery } from '@/services/query-client'
@@ -26,7 +22,6 @@ import {
   RefreshersContext,
   RulesContext,
   SystemContext,
-  UptimeContext,
 } from './app-data-context'
 
 const TQ_MIHOMO = {
@@ -56,6 +51,21 @@ export const AppDataProvider = ({
 }: {
   children: React.ReactNode
 }) => {
+  const visible = useVisibility({ waitForWindow: true })
+  const readersRef = useRef(0)
+  // Replacing the last reader and mounting the next can happen in one commit
+  // (e.g. home -> proxies). Give each such visit its own initial refresh.
+  const [visit, setVisit] = useState<symbol | null>(null)
+  const subscribe = useCallback(() => {
+    if (++readersRef.current === 1) setVisit(Symbol())
+    return () => {
+      if (--readersRef.current === 0) setVisit(null)
+    }
+  }, [])
+  const live = visible ? visit : null
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  )
   const { verge } = useVerge()
   const { data: runtimeConfig } = useRuntimeConfig()
   const { clashInfo } = useClashInfo()
@@ -67,8 +77,14 @@ export const AppDataProvider = ({
     refetch: _refetchProxyView,
   } = useQuery({
     queryKey: ['getProxyView'],
-    queryFn: getProxyView,
-    refetchInterval: 15000,
+    queryFn: () => {
+      // A poll or manual refresh can already cover a pending event.
+      clearTimeout(refreshTimerRef.current)
+      return getProxyView()
+    },
+    isPaused: () => !live,
+    revalidateOnMount: false,
+    refetchInterval: live ? 15000 : false,
     refetchIntervalInBackground: false,
     ...TQ_MIHOMO,
   })
@@ -118,14 +134,6 @@ export const AppDataProvider = ({
     delayManager.retainProxyGroups(groups, ['chain-mode'])
   }, [proxyView])
 
-  const { data: uptimeData } = useQuery({
-    queryKey: ['appUptime'],
-    queryFn: getAppUptime,
-    ...TQ_DEFAULTS,
-    refetchInterval: 3000,
-    retry: 1,
-  })
-
   const refreshProxy = useStableFn(_refetchProxyView)
   const refreshClashConfig = useStableFn(_refetchClashConfig)
   const refreshRules = useStableFn(_refetchRules)
@@ -135,7 +143,6 @@ export const AppDataProvider = ({
   useEffect(() => {
     let lastProfileId: string | null = null
     let lastProfileUpdateTime = 0
-    let lastProxyUpdateTime = 0
     const refreshThrottle = 800
     const handleProfileChanged = (newProfileId: string) => {
       const now = Date.now()
@@ -150,13 +157,6 @@ export const AppDataProvider = ({
       void revalidateQueries([['getProfiles']])
     }
 
-    const handleRefreshProxy = () => {
-      const now = Date.now()
-      if (now - lastProxyUpdateTime <= refreshThrottle) return
-      lastProxyUpdateTime = now
-      refreshProxy().catch(() => {})
-    }
-
     const handleRefreshProfiles = () => {
       void revalidateQueries([['getProfiles']])
     }
@@ -164,9 +164,27 @@ export const AppDataProvider = ({
     return subscribeVergeEvents({
       'profile-changed': handleProfileChanged,
       'verge://refresh-profiles': handleRefreshProfiles,
-      'verge://refresh-proxy-config': handleRefreshProxy,
     })
-  }, [refreshProxy])
+  }, [])
+
+  useEffect(() => {
+    if (!live) return
+    void refreshProxy()
+    // Config and tray events can describe the same change. Read after the burst
+    // so a second selection in quick succession isn't lost to a throttle.
+    const schedule = () => {
+      clearTimeout(refreshTimerRef.current)
+      refreshTimerRef.current = setTimeout(() => void refreshProxy(), 80)
+    }
+    const unsubscribe = subscribeVergeEvents({
+      'verge://refresh-proxy-config': schedule,
+      'verge://refresh-clash-config': schedule,
+    })
+    return () => {
+      unsubscribe()
+      clearTimeout(refreshTimerRef.current)
+    }
+  }, [live, refreshProxy])
 
   const refreshAll = useCallback(async () => {
     await Promise.all([
@@ -186,11 +204,12 @@ export const AppDataProvider = ({
 
   const proxiesValue = useMemo(
     () => ({
+      subscribe,
       proxyView,
       isProxyViewPending,
       isProxyViewError: Boolean(proxyViewError),
     }),
-    [proxyView, isProxyViewPending, proxyViewError],
+    [subscribe, proxyView, isProxyViewPending, proxyViewError],
   )
 
   const rulesValue = useMemo(
@@ -246,14 +265,20 @@ export const AppDataProvider = ({
     }
 
     return {
+      windowVisible: visible,
       sysproxy,
       runningMode,
       isRunningModePending,
       systemProxyAddress: calculateSystemProxyAddress(),
     }
-  }, [sysproxy, runningMode, isRunningModePending, verge, displayedMixedPort])
-
-  const uptimeValue = useMemo(() => ({ uptime: uptimeData || 0 }), [uptimeData])
+  }, [
+    visible,
+    sysproxy,
+    runningMode,
+    isRunningModePending,
+    verge,
+    displayedMixedPort,
+  ])
 
   const coreDataStatusValue = useMemo(
     () => ({
@@ -286,13 +311,11 @@ export const AppDataProvider = ({
       <RulesContext value={rulesValue}>
         <ClashConfigContext value={clashConfigValue}>
           <SystemContext value={systemValue}>
-            <UptimeContext value={uptimeValue}>
-              <CoreDataStatusContext value={coreDataStatusValue}>
-                <RefreshersContext value={refreshersValue}>
-                  {children}
-                </RefreshersContext>
-              </CoreDataStatusContext>
-            </UptimeContext>
+            <CoreDataStatusContext value={coreDataStatusValue}>
+              <RefreshersContext value={refreshersValue}>
+                {children}
+              </RefreshersContext>
+            </CoreDataStatusContext>
           </SystemContext>
         </ClashConfigContext>
       </RulesContext>

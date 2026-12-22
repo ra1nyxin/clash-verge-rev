@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next'
 import { BaseDialog, Switch } from '@/components/base'
 import { useProfiles } from '@/hooks/use-profiles'
 import { createProfile, patchProfile } from '@/services/cmds'
-import { showNotice } from '@/services/notice-service'
+import { failureCode, showNotice } from '@/services/notice-service'
 
 import { FileInput } from './file-input'
 import {
@@ -154,7 +154,11 @@ export function ProfileViewer({ onChange, ref }: ProfileViewerProps) {
               }
               await patchProfile(form.uid, item)
             }
-          } catch {
+          } catch (error) {
+            if (failureCode(error) === 'PROFILE_TOO_LARGE') {
+              showNotice.error(error)
+              return
+            }
             showNotice.info(
               'profiles.modals.profileForm.feedback.notifications.creationRetry',
             )

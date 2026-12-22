@@ -12,14 +12,13 @@ use crate::{
         tray::Tray,
     },
     feat,
-    module::{auto_backup::AutoBackupManager, lightweight::auto_lightweight_boot},
+    module::lightweight::auto_lightweight_boot,
     process::AsyncHandler,
     utils::{init, server, window_manager::WindowManager},
 };
 use clash_verge_logging::{Type, logging, logging_error};
 use clash_verge_signal;
 
-pub mod dns;
 mod scheme;
 pub(crate) mod window;
 mod window_script;
@@ -56,8 +55,6 @@ pub(crate) fn resolve_setup_async() {
         init_window().await;
         feat::reconcile_startup_tun_availability().await;
         init_resources().await;
-        #[cfg(target_os = "macos")]
-        dns::restore_public_dns().await;
         if let Err(e) = init::init_dns_config().await {
             logging!(warn, Type::Setup, "DNS config initialization failed: {}", e);
         }
@@ -70,27 +67,17 @@ pub(crate) fn resolve_setup_async() {
             init_core_manager().await;
         });
 
-        let _ = futures::join!(
-            core_init,
-            init_tray(),
-            init_auto_lightweight_boot(),
-            init_auto_backup(),
-        );
+        let _ = futures::join!(core_init, init_tray(), init_auto_lightweight_boot());
 
         Handle::refresh_clash();
         refresh_tray_menu().await;
         resolve_done();
+        feat::subscription_sync::dispatch(feat::subscription_sync::Action::Startup).await;
     });
 }
 
 pub async fn resolve_reset_async() -> Result<(), anyhow::Error> {
     CoreManager::global().stop_core().await?;
-
-    #[cfg(target_os = "macos")]
-    {
-        use dns::restore_public_dns;
-        restore_public_dns().await;
-    }
 
     Ok(())
 }
@@ -137,10 +124,6 @@ async fn init_startup_script() {
 
 async fn init_auto_lightweight_boot() {
     logging_error!(Type::Setup, auto_lightweight_boot().await);
-}
-
-async fn init_auto_backup() {
-    logging_error!(Type::Setup, AutoBackupManager::global().init().await);
 }
 
 pub(crate) fn init_signal() {

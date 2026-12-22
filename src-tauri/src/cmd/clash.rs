@@ -3,7 +3,11 @@ use crate::feat;
 use crate::utils::{dirs, yaml_emitter};
 use crate::{
     cmd::StringifyErr as _,
-    config::{ClashInfo, Config, profiles::profiles_save_file_safe},
+    config::{
+        ClashInfo, Config,
+        dns::{DnsOverride, DnsOverrides},
+        profiles::{PROFILE_WRITE_LOCK, profiles_save_file_safe},
+    },
     constants,
     core::{
         CoreManager, handle,
@@ -122,50 +126,73 @@ pub async fn save_dns_config(dns_config: Mapping) -> CmdResult {
 }
 
 #[tauri::command]
-pub async fn apply_dns_config(apply: bool) -> CmdResult {
-    if apply {
+pub fn take_dns_override_notice() -> bool {
+    crate::config::dns::take_notice()
+}
+
+async fn current_dns_override() -> CmdResult<Option<(DnsOverrides, Mapping, DnsOverride)>> {
+    let profiles = Config::profiles().await.data_arc();
+    let Some(uid) = profiles.current.as_deref() else {
+        return Ok(None);
+    };
+    let config = profiles.current_mapping().await.stringify_err()?;
+    let legacy = Config::verge().await.data_arc().enable_dns_settings.unwrap_or(false);
+    let store = DnsOverrides::new(&dirs::app_home_dir().stringify_err()?, legacy);
+    let state = store.resolve(uid, &config).await.stringify_err()?;
+    state.notify_if_disabled();
+    Ok(Some((store, config, state)))
+}
+
+#[tauri::command]
+pub async fn get_dns_override() -> CmdResult<Option<DnsOverride>> {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
+    Ok(current_dns_override().await?.map(|(_, _, state)| state))
+}
+
+#[tauri::command]
+pub async fn set_dns_override(uid: String, enabled: bool, confirmation: Option<String>) -> CmdResult {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
+    let Some((store, config, previous)) = current_dns_override().await? else {
+        return Err("No active profile".into());
+    };
+    if previous.uid != uid.as_str() {
+        return Err("Active profile changed".into());
+    }
+    if enabled {
         let dns_path = dirs::app_home_dir().stringify_err()?.join(constants::files::DNS_CONFIG);
-
-        if !dns_path.exists() {
-            logging!(warn, Type::Config, "DNS config file not found");
-            return Err("DNS config file not found".into());
-        }
-
-        let dns_yaml = fs::read_to_string(&dns_path).await.stringify_err_log(|e| {
+        let yaml = fs::read_to_string(dns_path).await.stringify_err_log(|e| {
             logging!(error, Type::Config, "Failed to read DNS config: {e}");
         })?;
-
-        let patch_config = serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(&dns_yaml).stringify_err_log(|e| {
-            logging!(error, Type::Config, "Failed to parse DNS config: {e}");
-        })?;
-
-        logging!(info, Type::Config, "Applying DNS config from file");
-
-        let mut patch = serde_yaml_ng::Mapping::new();
-        patch.insert("dns".into(), patch_config.into());
-
-        Config::runtime().await.edit_draft(|d| {
-            d.patch_config(&patch);
-        });
-
-        CoreManager::global().update_config_checked().await.map_err(|error| {
-            logging!(error, Type::Config, "failed to apply the config with DNS: {error:#}");
-            proxy_aware_error(&error)
-        })?;
-
-        logging!(info, Type::Config, "DNS config successfully applied");
-    } else {
-        logging!(info, Type::Config, "DNS settings disabled, regenerating config");
-
-        CoreManager::global().update_config_checked().await.map_err(|error| {
-            logging!(error, Type::Config, "failed to apply the regenerated config: {error:#}");
-            proxy_aware_error(&error)
-        })?;
-
-        logging!(info, Type::Config, "Config regenerated successfully");
+        serde_yaml_ng::from_str::<Mapping>(&yaml).stringify_err()?;
     }
-
+    store
+        .set(&uid, &config, enabled, confirmation.as_deref())
+        .await
+        .stringify_err()?;
+    if let Err(error) = CoreManager::global().update_config_checked().await {
+        store
+            .set(&uid, &config, previous.enabled, previous.source.as_deref())
+            .await
+            .stringify_err()?;
+        return Err(proxy_aware_error(&error));
+    }
     handle::Handle::refresh_clash();
+    Ok(())
+}
+
+/// Editing the shared file never opts the current profile into an override.
+#[tauri::command]
+pub async fn apply_dns_config() -> CmdResult {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
+    if let Some((_, _, state)) = current_dns_override().await?
+        && state.enabled
+    {
+        CoreManager::global()
+            .update_config_checked()
+            .await
+            .map_err(|error| proxy_aware_error(&error))?;
+        handle::Handle::refresh_clash();
+    }
     Ok(())
 }
 

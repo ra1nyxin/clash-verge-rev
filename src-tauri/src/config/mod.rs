@@ -1,6 +1,7 @@
 mod clash;
 #[allow(clippy::module_inception)]
 mod config;
+pub(crate) mod dns;
 mod encrypt;
 mod mixed_port;
 mod port;
@@ -8,6 +9,7 @@ mod prfitem;
 pub mod profiles;
 pub mod runtime;
 pub(crate) mod snapshot;
+pub(crate) mod subscription_sync;
 mod verge;
 
 pub(crate) use self::config::{Config, ConfigType};

@@ -4,6 +4,8 @@ import {
   List,
   ListItem,
   ListItemText,
+  MenuItem,
+  Select,
   TextField,
   Typography,
 } from '@mui/material'
@@ -48,6 +50,7 @@ export function TunViewer({ ref }: { ref?: Ref<DialogRef> }) {
     routeExcludeAddress: '',
     autoRedirect: false,
     autoDetectInterface: true,
+    dnsMode: '',
     dnsHijack: ['any:53'],
     strictRoute: false,
     mtu: 1500,
@@ -80,6 +83,7 @@ export function TunViewer({ ref }: { ref?: Ref<DialogRef> }) {
         ),
         autoRedirect: computedAutoRedirect,
         autoDetectInterface: clash?.tun['auto-detect-interface'] ?? true,
+        dnsMode: clash?.tun['dns-mode'] ?? '',
         dnsHijack: clash?.tun['dns-hijack'] ?? ['any:53'],
         strictRoute: clash?.tun['strict-route'] ?? false,
         mtu: clash?.tun.mtu ?? 1500,
@@ -115,6 +119,7 @@ export function TunViewer({ ref }: { ref?: Ref<DialogRef> }) {
             }
           : {}),
         'auto-detect-interface': values.autoDetectInterface,
+        'dns-mode': values.dnsMode,
         'dns-hijack': values.dnsHijack[0] === '' ? [] : values.dnsHijack,
         'strict-route': values.strictRoute,
         mtu: values.mtu ?? 1500,
@@ -157,6 +162,7 @@ export function TunViewer({ ref }: { ref?: Ref<DialogRef> }) {
                     }
                   : {}),
                 'auto-detect-interface': true,
+                'dns-mode': '',
                 'dns-hijack': ['any:53'],
                 'route-exclude-address': [],
                 'strict-route': false,
@@ -169,6 +175,7 @@ export function TunViewer({ ref }: { ref?: Ref<DialogRef> }) {
                 routeExcludeAddress: '',
                 autoRedirect: false,
                 autoDetectInterface: true,
+                dnsMode: '',
                 dnsHijack: ['any:53'],
                 strictRoute: false,
                 mtu: 1500,
@@ -206,6 +213,30 @@ export function TunViewer({ ref }: { ref?: Ref<DialogRef> }) {
               }))
             }}
           />
+        </ListItem>
+
+        <ListItem sx={{ padding: '5px 2px' }}>
+          <ListItemText
+            primary={t('settings.modals.tun.fields.dnsMode')}
+            secondary={t('settings.modals.tun.tooltips.dnsMode')}
+            sx={{ mr: 1 }}
+          />
+          <Select
+            displayEmpty
+            size="small"
+            inputProps={{
+              'aria-label': t('settings.modals.tun.fields.dnsMode'),
+            }}
+            value={values.dnsMode}
+            onChange={(event) =>
+              setValues((v) => ({ ...v, dnsMode: event.target.value }))
+            }
+          >
+            <MenuItem value="">Auto</MenuItem>
+            <MenuItem value="disabled">Disabled</MenuItem>
+            <MenuItem value="native">Native</MenuItem>
+            <MenuItem value="hijack">Hijack</MenuItem>
+          </Select>
         </ListItem>
 
         <ListItem sx={{ padding: '5px 2px' }}>

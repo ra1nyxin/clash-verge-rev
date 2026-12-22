@@ -580,7 +580,13 @@ const ProfileItemBase = (props: ProfileItemProps) => {
         <Box sx={boxStyle}>
           {
             <>
-              {description ? (
+              {itemData.download_failure ? (
+                <Typography color="error" noWrap sx={{ fontSize: '14px' }}>
+                  {itemData.download_failure === 'too_large'
+                    ? t('profiles.page.feedback.errors.tooLarge')
+                    : t('profiles.page.feedback.errors.downloadFailed')}
+                </Typography>
+              ) : description ? (
                 <Typography
                   noWrap
                   title={description}

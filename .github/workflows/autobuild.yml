@@ -2,17 +2,13 @@ name: Auto Build
 
 on:
   push:
-    branches:
-      - dev
-      - main
-      - master
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 env:
-  TAG_NAME: autobuild
-  TAG_CHANNEL: AutoBuild
+  TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: short
   HUSKY: 0
@@ -23,95 +19,25 @@ env:
   PNPM_CONFIG_FETCH_RETRY_FACTOR: '2'
   PNPM_CONFIG_FETCH_RETRY_MINTIMEOUT: '20000'
   PNPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: '120000'
-concurrency:
-  group: '${{ github.workflow }} - ${{ github.ref }}'
-  cancel-in-progress: true
 
 jobs:
-  update_tag:
-    name: Update tag
+  current:
+    if: github.ref == 'refs/heads/dev' && !github.event.deleted
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     outputs:
-      should_build: ${{ steps.check_latest.outputs.should_build }}
-      release_id: ${{ steps.upload_release.outputs.id }}
+      sha: ${{ steps.head.outputs.sha }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        timeout-minutes: 10
-
-      - name: Check latest branch commit
-        id: check_latest
-        shell: bash
-        timeout-minutes: 10
-        run: |
-          latest_sha=$(bash .github/scripts/retry-command --timeout-seconds 120 -- \
-            git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
-          if [ "$GITHUB_SHA" = "$latest_sha" ]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "Skip outdated commit $GITHUB_SHA; latest is $latest_sha"
-          fi
-
-      - name: Set build time
-        if: steps.check_latest.outputs.should_build == 'true'
-        run: |
-          echo "BUILDTIME=$(TZ=Asia/Shanghai date)" >> $GITHUB_ENV
-        shell: bash
-
-      - name: Create release notes
-        if: steps.check_latest.outputs.should_build == 'true'
-        run: |
-          cat > release.txt << EOF
-          此预发布始终对应仓库最新一次成功的自动构建，旧资产会在新构建开始时清理。
-
-          构建提交：${{ github.sha }}
-          构建时间：${{ env.BUILDTIME }}
-          EOF
-
-      - name: Move autobuild tag
-        if: steps.check_latest.outputs.should_build == 'true'
-        timeout-minutes: 10
-        run: |
-          git tag --force "$TAG_NAME" "$GITHUB_SHA"
-          bash .github/scripts/retry-command --timeout-seconds 120 -- \
-            git push origin "refs/tags/$TAG_NAME" --force
-
-      - name: Upload Release
-        if: steps.check_latest.outputs.should_build == 'true'
-        id: upload_release
-        uses: softprops/action-gh-release@v3
-        timeout-minutes: 10
-        with:
-          tag_name: ${{ env.TAG_NAME }}
-          target_commitish: ${{ github.sha }}
-          name: 'Clash Verge Rev ${{ env.TAG_CHANNEL }}'
-          body_path: release.txt
-          prerelease: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-          generate_release_notes: false
-
-      - name: Clean old release assets
-        if: steps.check_latest.outputs.should_build == 'true'
-        timeout-minutes: 15
+      - id: head
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          assets=$(bash .github/scripts/retry-command --timeout-seconds 120 -- \
-            gh release view "$TAG_NAME" --json assets --jq '.assets[].name')
-          if [ -z "$assets" ]; then
-            exit 0
-          fi
-          while IFS= read -r asset; do
-            bash .github/scripts/retry-command --timeout-seconds 120 -- \
-              gh release delete-asset "$TAG_NAME" "$asset" --yes
-          done <<< "$assets"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq '.object.sha')
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
 
-  autobuild-x86-windows-macos-linux:
-    name: Autobuild x86 Windows, MacOS and Linux
-    needs: update_tag
-    if: needs.update_tag.outputs.should_build == 'true'
+  build:
+    needs: current
+    if: needs.current.outputs.sha == github.sha
+    name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
@@ -126,113 +52,6 @@ jobs:
             target: x86_64-apple-darwin
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-        timeout-minutes: 10
-
-      - name: Install Rust Stable
-        uses: dtolnay/rust-toolchain@master
-        timeout-minutes: 15
-        with:
-          toolchain: '1.95.0'
-          targets: ${{ matrix.target }}
-
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
-        timeout-minutes: 15
-        with:
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
-          prefix-key: 'v1-rust'
-          key: 'rust-shared-stable-${{ matrix.os }}-${{ matrix.target }}'
-          workspaces: |
-            . -> target
-          cache-all-crates: true
-          cache-workspace-crates: true
-
-      - name: Install dependencies (ubuntu only)
-        if: matrix.os == 'ubuntu-22.04'
-        timeout-minutes: 20
-        run: |
-          bash .github/scripts/retry-command --timeout-seconds 300 -- \
-            sudo apt-get update
-          bash .github/scripts/retry-command --timeout-seconds 600 -- \
-            sudo apt-get install -y libxslt1.1 libwebkit2gtk-4.1-dev \
-              libayatana-appindicator3-dev librsvg2-dev patchelf
-
-      - uses: pnpm/action-setup@v6.0.10
-        name: Install pnpm
-        timeout-minutes: 10
-        with:
-          run_install: false
-
-      - name: Install Node
-        uses: actions/setup-node@v7
-        timeout-minutes: 15
-        with:
-          node-version: '24.19.0'
-          cache: 'pnpm'
-
-      - name: Pnpm install and check
-        timeout-minutes: 30
-        shell: bash
-        run: |
-          bash .github/scripts/retry-command --timeout-seconds 600 -- \
-            pnpm install --frozen-lockfile
-          bash .github/scripts/retry-command --timeout-seconds 900 -- \
-            pnpm run prebuild ${{ matrix.target }}
-
-      - name: Release ${{ env.TAG_CHANNEL }} Version
-        run: pnpm release-version autobuild-latest
-
-      - name: Tauri build for Windows and Linux
-        if: runner.os != 'macOS'
-        uses: tauri-apps/tauri-action@v1
-        timeout-minutes: 90
-        env:
-          NODE_OPTIONS: '--max_old_space_size=4096'
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          releaseId: ${{ needs.update_tag.outputs.release_id }}
-          tagName: ${{ env.TAG_NAME }}
-          releaseName: 'Clash Verge Rev ${{ env.TAG_CHANNEL }}'
-          releaseBody: 'More new features are now supported.'
-          releaseDraft: false
-          prerelease: true
-          tauriScript: pnpm
-          args: --target ${{ matrix.target }}
-
-      - name: Build macOS bundles
-        if: runner.os == 'macOS'
-        timeout-minutes: 90
-        run: pnpm tauri build --target ${{ matrix.target }}
-
-      - name: Verify macOS disk image and prepare app archive
-        if: runner.os == 'macOS'
-        run: bash .github/scripts/verify-macos-app target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-
-      - name: Upload verified macOS assets
-        if: runner.os == 'macOS'
-        timeout-minutes: 30
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          dmg=(target/${{ matrix.target }}/release/bundle/dmg/*.dmg)
-          bash .github/scripts/retry-command --timeout-seconds 600 -- \
-            gh release upload "$TAG_NAME" "${dmg[0]}" "${dmg[0]%.dmg}.app.tar.gz" --clobber
-
-  autobuild-arm-linux:
-    name: Autobuild ARM Linux
-    needs: update_tag
-    if: needs.update_tag.outputs.should_build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # It should be ubuntu-22.04 to match the cross-compilation environment
-          # ortherwise it is hard to resolve the dependencies
           - os: ubuntu-22.04
             target: aarch64-unknown-linux-gnu
             arch: arm64
@@ -265,8 +84,18 @@ jobs:
           cache-all-crates: true
           cache-workspace-crates: true
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6.0.10
+      - name: Install dependencies (ubuntu only)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        timeout-minutes: 20
+        run: |
+          bash .github/scripts/retry-command --timeout-seconds 300 -- \
+            sudo apt-get update
+          bash .github/scripts/retry-command --timeout-seconds 600 -- \
+            sudo apt-get install -y libxslt1.1 libwebkit2gtk-4.1-dev \
+              libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: pnpm/action-setup@v6.0.10
+        name: Install pnpm
         timeout-minutes: 10
         with:
           run_install: false
@@ -280,16 +109,29 @@ jobs:
 
       - name: Pnpm install and check
         timeout-minutes: 30
+        shell: bash
         run: |
           bash .github/scripts/retry-command --timeout-seconds 600 -- \
             pnpm install --frozen-lockfile
           bash .github/scripts/retry-command --timeout-seconds 900 -- \
             pnpm run prebuild ${{ matrix.target }}
 
-      - name: Release ${{ env.TAG_CHANNEL }} Version
-        run: pnpm release-version autobuild-latest
+      - name: Configure repository, public key and version
+        run: node scripts/release/autobuild.mjs configure
 
-      - name: 'Setup for linux'
+      - name: Build native bundles
+        if: ${{ !matrix.arch }}
+        timeout-minutes: 90
+        env:
+          NODE_OPTIONS: '--max_old_space_size=4096'
+        run: pnpm tauri build --target ${{ matrix.target }}
+
+      - name: Verify macOS disk image and prepare app archive
+        if: runner.os == 'macOS'
+        run: bash .github/scripts/verify-macos-app target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+
+      - name: Set up ARM Linux cross-compilation
+        if: matrix.arch != ''
         timeout-minutes: 30
         run: |-
           sudo ls -lR /etc/apt/
@@ -340,7 +182,8 @@ jobs:
               gcc-arm-linux-gnueabihf \
               g++-arm-linux-gnueabihf
 
-      - name: Tauri Build for Linux
+      - name: Build ARM Linux bundles
+        if: matrix.arch != ''
         timeout-minutes: 165
         run: |
           export PKG_CONFIG_ALLOW_CROSS=1
@@ -356,30 +199,62 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
 
-      - name: Upload Release
-        timeout-minutes: 30
+      - name: Collect bundles and checksums
+        run: node scripts/release/autobuild.mjs collect ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundles-${{ github.run_attempt }}-${{ matrix.target }}
+          path: staging/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/dev' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: autobuild-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Require current dev commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          assets=(
-            target/${{ matrix.target }}/release/bundle/deb/*.deb
-            target/${{ matrix.target }}/release/bundle/rpm/*.rpm
-          )
-          bash .github/scripts/retry-command --timeout-seconds 600 -- \
-            gh release upload "$TAG_NAME" "${assets[@]}" --clobber
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq '.object.sha')
+          test "$head" = "$GITHUB_SHA"
 
-  rename-release-assets:
-    name: Rename release assets
-    needs: [update_tag, autobuild-x86-windows-macos-linux, autobuild-arm-linux]
-    if: needs.update_tag.outputs.should_build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-        timeout-minutes: 10
+      - uses: pnpm/action-setup@v6.0.10
+        with:
+          run_install: false
 
-      - name: Rename uploaded assets
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+
+      - name: Install locked signer
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bundles-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: staging/
+
+      - name: Sign all packages and manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/release/autobuild.mjs sign
+
+      - name: Verify, publish versioned assets and advance manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/rename-release-assets "$TAG_NAME"
+        run: node scripts/release/publish.mjs

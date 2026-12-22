@@ -1,5 +1,7 @@
 /* eslint-disable @eslint-react/set-state-in-effect */
-import { Delete, ExpandLess, ExpandMore } from '@mui/icons-material'
+import Delete from '@mui/icons-material/Delete'
+import ExpandLess from '@mui/icons-material/ExpandLess'
+import ExpandMore from '@mui/icons-material/ExpandMore'
 import {
   Button,
   Divider,
@@ -22,7 +24,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BaseDialog } from '@/components/base'
+import { BaseDialog } from '@/components/base/base-dialog'
 import { useClash } from '@/hooks/use-clash'
 import { useProxiesData } from '@/providers/app-data-context'
 import { probeListener, type ListenerTransport } from '@/services/cmds'
@@ -130,7 +132,7 @@ export const TunnelsViewer = forwardRef<TunnelsViewerRef>((_, ref) => {
     })
   }, [draftTunnels])
 
-  const { proxyView } = useProxiesData()
+  const { proxyView } = useProxiesData(open)
 
   const proxyGroups = useMemo(() => proxyView?.groups ?? [], [proxyView])
 

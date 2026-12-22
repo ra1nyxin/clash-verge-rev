@@ -152,6 +152,10 @@ impl<E: RunStateEnv> RunStateStore<E> {
                 self.observe(ServiceHealth::Ready);
                 Ok(self.state())
             }
+            ServiceVersionCheck::CoreUnavailable(error) => {
+                self.observe(ServiceHealth::Unavailable(error.clone()));
+                bail!(error)
+            }
             ServiceVersionCheck::NeedsReinstall(error) => {
                 self.observe(ServiceHealth::VersionMismatch);
                 bail!(error)
@@ -178,7 +182,7 @@ impl<E: RunStateEnv> RunStateStore<E> {
         }
 
         match self.env.probe_service_version().await {
-            Ok(reply) => classify_service_health(probe_outcome(&reply), has_marker, ""),
+            Ok(reply) => classify_service_health(probe_outcome(&reply), has_marker, probe::CORE_REPAIR),
             Err(error) => {
                 logging!(warn, Type::Service, "current service IPC is unavailable: {error:#}");
                 classify_service_health(
@@ -472,6 +476,7 @@ mod tests {
 
     fn ready_reply() -> ServiceVersionReply {
         ServiceVersionReply {
+            approved_core: true,
             code: 0,
             message: "ok".to_owned(),
             protocol: Some(clash_verge_service_ipc::ProtocolInfo::current()),

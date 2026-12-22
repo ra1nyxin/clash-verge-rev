@@ -20,3 +20,4 @@ pub use profile::*;
 pub use proxy::*;
 pub use tun::*;
 pub use window::*;
+pub(crate) mod subscription_sync;

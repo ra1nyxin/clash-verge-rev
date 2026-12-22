@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { DialogRef, TooltipIcon } from '@/components/base'
 import {
+  checkAppUpdate,
   exitApp,
   exportDiagnosticInfo,
   openAppDir,
@@ -21,6 +22,7 @@ import { LayoutViewer } from './mods/layout-viewer'
 import { LiteModeViewer } from './mods/lite-mode-viewer'
 import { MiscViewer } from './mods/misc-viewer'
 import { SettingItem, SettingList } from './mods/setting-comp'
+import { SubscriptionSyncSetting } from './mods/subscription-sync'
 import { ThemeViewer } from './mods/theme-viewer'
 
 interface Props {
@@ -57,6 +59,7 @@ const SettingVergeAdvanced = ({ onError: _ }: Props) => {
       <ConfigViewer ref={configRef} />
       <MiscViewer ref={miscRef} />
       <LayoutViewer ref={layoutRef} />
+      <SubscriptionSyncSetting />
       <BackupViewer ref={backupRef} />
       <LiteModeViewer ref={liteModeRef} />
 
@@ -129,6 +132,21 @@ const SettingVergeAdvanced = ({ onError: _ }: Props) => {
           />
         }
       ></SettingItem>
+
+      <SettingItem
+        label={t('settings.components.verge.advanced.fields.checkUpdates')}
+        onClick={async () => {
+          try {
+            if (await checkAppUpdate()) {
+              showNotice.info(
+                'settings.components.verge.advanced.notifications.latestVersion',
+              )
+            }
+          } catch (error) {
+            showNotice.error(error)
+          }
+        }}
+      />
 
       <SettingItem
         label={t('settings.components.verge.advanced.fields.vergeVersion')}

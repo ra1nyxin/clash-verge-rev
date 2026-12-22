@@ -1,8 +1,5 @@
 use serde_yaml_ng::{Mapping, Value};
 
-#[cfg(target_os = "macos")]
-use crate::process::AsyncHandler;
-
 macro_rules! revise {
     ($map: expr, $key: expr, $val: expr) => {
         let ret_key = Value::String($key.into());
@@ -46,19 +43,42 @@ pub fn use_tun(mut config: Mapping, enable: bool) -> Mapping {
             if ipv6_val && !dns_val.contains_key(Value::from("fake-ip-range6")) {
                 revise!(dns_val, "fake-ip-range6", "2001:2::0/64");
             }
-
         }
 
         revise!(config, "dns", dns_val);
-    } else {
-        #[cfg(target_os = "macos")]
-        AsyncHandler::spawn(move || async move {
-            crate::utils::resolve::dns::restore_public_dns().await;
-        });
+    }
+
+    // Auto passes an empty dns-mode to Mihomo.
+    // https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/listener/sing_tun/server.go#L277-L282
+    if !tun_val.contains_key("dns-mode") {
+        revise!(tun_val, "dns-mode", "");
     }
 
     revise!(tun_val, "enable", enable);
     revise!(config, "tun", tun_val);
 
     config
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tun_dns_defaults_to_auto_and_preserves_explicit_modes_without_changing_routes() -> anyhow::Result<()> {
+        for enabled in [false, true] {
+            let default = use_tun(Mapping::new(), enabled);
+            assert_eq!(default["tun"]["dns-mode"], "");
+            for mode in ["", "disabled", "native", "hijack"] {
+                let config = serde_yaml_ng::from_str(&format!(
+                    "tun: {{dns-mode: '{mode}', strict-route: false, auto-redirect: false}}"
+                ))?;
+                let generated = use_tun(config, enabled);
+                assert_eq!(generated["tun"]["dns-mode"], mode);
+                assert_eq!(generated["tun"]["strict-route"], false);
+                assert_eq!(generated["tun"]["auto-redirect"], false);
+            }
+        }
+        Ok(())
+    }
 }

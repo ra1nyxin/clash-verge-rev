@@ -27,12 +27,29 @@ pub struct RealEnv;
 
 impl RunStateEnv for RealEnv {
     async fn probe_service_version(&self) -> Result<ServiceVersionReply> {
+        use clash_verge_service_ipc::{CoreRequirement, management::sha256_file};
+
         let response = clash_verge_service_ipc::get_version().await?;
-        Ok(ServiceVersionReply {
+        let mut reply = ServiceVersionReply {
             code: response.code,
             message: response.message,
             protocol: response.data,
-        })
+            approved_core: false,
+        };
+        if reply.compatible() {
+            // The helper executes a protected copy. Pin the selected sibling as well as
+            // its name so a previous approved version cannot silently survive an upgrade.
+            let name = format!("verge-mihomo{}", std::env::consts::EXE_SUFFIX);
+            let path = std::env::current_exe()?.with_file_name(&name);
+            let digest = tokio::task::spawn_blocking(move || sha256_file(&path)).await??;
+            let requirements = [CoreRequirement {
+                name,
+                sha256: Some(digest),
+            }];
+            let status = clash_verge_service_ipc::inspect_installation(&requirements).await?;
+            reply.approved_core = status.satisfies(&requirements);
+        }
+        Ok(reply)
     }
 
     async fn trusted_install_evidence(&self) -> Result<bool> {
@@ -119,6 +136,7 @@ mod fake {
         #[must_use]
         pub fn service_ready(self) -> Self {
             self.with_evidence(true).always_replying(Ok(ServiceVersionReply {
+                approved_core: true,
                 code: 0,
                 message: "ok".to_owned(),
                 protocol: Some(ProtocolInfo::current()),
@@ -128,6 +146,7 @@ mod fake {
         #[must_use]
         pub fn service_version_mismatch(self) -> Self {
             self.with_evidence(true).always_replying(Ok(ServiceVersionReply {
+                approved_core: true,
                 code: 0,
                 message: "ok".to_owned(),
                 protocol: None,

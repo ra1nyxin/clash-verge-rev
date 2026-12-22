@@ -1,3 +1,7 @@
+use crate::core::backup::{
+    Storage,
+    archive::{self, BackupScope},
+};
 use crate::{
     config::{Config, IClashTemp, IProfiles, IVerge},
     core::{CoreManager, backup, proxy_control, proxy_control::SystemProxyStateUnknown},
@@ -22,20 +26,12 @@ pub struct LocalBackupFile {
     pub path: String,
     pub last_modified: String,
     pub content_length: u64,
+    pub scope: Option<BackupScope>,
 }
 
 /// Reloads restored configs into memory while preserving WebDAV credentials.
-async fn finalize_restored_verge_config(
-    webdav_url: Option<String>,
-    webdav_username: Option<String>,
-    webdav_password: Option<String>,
-) -> Result<()> {
-    // A broken restored `verge.yaml` is a restore failure, not a reason to load defaults.
-    let mut restored = help::read_yaml::<IVerge>(&verge_path()?).await?;
-    restored.webdav_url = webdav_url;
-    restored.webdav_username = webdav_username;
-    restored.webdav_password = webdav_password;
-    restored.save_file().await?;
+async fn finalize_restored_verge_config(restore_profiles: bool) -> Result<()> {
+    let restored = help::read_yaml::<IVerge>(&verge_path()?).await?;
 
     let restored_clash = IClashTemp::new().await;
     let clash_draft = Config::clash().await;
@@ -44,12 +40,14 @@ async fn finalize_restored_verge_config(
     });
     clash_draft.apply();
 
-    let restored_profiles = IProfiles::new().await;
-    let profiles_draft = Config::profiles().await;
-    profiles_draft.edit_draft(|d| {
-        *d = restored_profiles.clone();
-    });
-    profiles_draft.apply();
+    if restore_profiles {
+        let restored_profiles = IProfiles::new().await;
+        let profiles_draft = Config::profiles().await;
+        profiles_draft.edit_draft(|d| {
+            *d = restored_profiles.clone();
+        });
+        profiles_draft.apply();
+    }
 
     let verge_draft = Config::verge().await;
     {
@@ -88,28 +86,6 @@ async fn finalize_restored_verge_config(
     Ok(())
 }
 
-pub async fn create_backup_and_upload_webdav() -> Result<()> {
-    let (file_name, temp_file_path) = backup::create_backup().await.map_err(|err| {
-        logging!(error, Type::Backup, "Failed to create backup: {err:#?}");
-        err
-    })?;
-
-    if let Err(err) = backup::WebDavClient::global()
-        .upload(temp_file_path.clone(), file_name)
-        .await
-    {
-        logging!(error, Type::Backup, "Failed to upload to WebDAV: {err:#?}");
-        backup::WebDavClient::global().reset();
-        return Err(err);
-    }
-
-    if let Err(err) = temp_file_path.remove_if_exists().await {
-        logging!(warn, Type::Backup, "Failed to remove temp file: {err:#?}");
-    }
-
-    Ok(())
-}
-
 pub async fn list_wevdav_backup() -> Result<Vec<ListFile>> {
     backup::WebDavClient::global().list().await.map_err(|err| {
         logging!(error, Type::Backup, "Failed to list WebDAV backup files: {err:#?}");
@@ -118,72 +94,61 @@ pub async fn list_wevdav_backup() -> Result<Vec<ListFile>> {
 }
 
 pub async fn delete_webdav_backup(filename: String) -> Result<()> {
+    backup::validate_filename(&filename)?;
+    anyhow::ensure!(!filename.contains(['%', '?', '#']), "Invalid WebDAV filename");
     backup::WebDavClient::global().delete(filename).await.map_err(|err| {
         logging!(error, Type::Backup, "Failed to delete WebDAV backup file: {err:#?}");
         err
     })
 }
 
-pub async fn restore_webdav_backup(filename: String) -> Result<()> {
-    let verge = Config::verge().await;
-    let verge_data = verge.latest_arc();
-    let webdav_url = verge_data.webdav_url.clone();
-    let webdav_username = verge_data.webdav_username.clone();
-    let webdav_password = verge_data.webdav_password.clone();
-
-    let backup_storage_path = app_home_dir()
-        .map_err(|e| anyhow::anyhow!("Failed to get app home dir: {e}"))?
-        .join(filename.as_str());
-    backup::WebDavClient::global()
-        .download(filename, backup_storage_path.clone())
-        .await
-        .map_err(|err| {
-            logging!(error, Type::Backup, "Failed to download WebDAV backup file: {err:#?}");
-            err
-        })?;
-
-    let value = backup_storage_path.clone();
-    let file = AsyncHandler::spawn_blocking(move || std::fs::File::open(&value)).await??;
-    let mut zip = zip::ZipArchive::new(file)?;
-    let _profile_write = crate::config::profiles::PROFILE_WRITE_LOCK.lock().await;
-    zip.extract(app_home_dir()?)?;
-    let res = finalize_restored_verge_config(webdav_url, webdav_username, webdav_password).await;
-    let _ = backup_storage_path.remove_if_exists().await;
-    res
-}
-
-pub async fn create_local_backup() -> Result<()> {
-    create_local_backup_with_namer(|name| name.to_string().into())
-        .await
-        .map(|_| ())
-}
-
-pub async fn create_local_backup_with_namer<F>(namer: F) -> Result<String>
-where
-    F: FnOnce(&str) -> String,
-{
-    let (file_name, temp_file_path) = backup::create_backup().await.map_err(|err| {
-        logging!(error, Type::Backup, "Failed to create local backup: {err:#?}");
-        err
-    })?;
-
-    let backup_dir = local_backup_dir()?;
-    let final_name = namer(file_name.as_str());
-    let target_path = backup_dir.join(final_name.as_str());
-
-    if let Err(err) = move_file(temp_file_path.clone(), target_path.clone()).await {
-        logging!(error, Type::Backup, "Failed to move local backup file: {err:#?}");
-        if let Err(clean_err) = temp_file_path.remove_if_exists().await {
-            logging!(
-                warn,
-                Type::Backup,
-                "Failed to remove temp backup file after move error: {clean_err:#?}"
-            );
-        }
-        return Err(err);
+fn storage(webdav: bool) -> Result<Storage<'static>> {
+    if webdav {
+        Ok(Storage::WebDav(backup::WebDavClient::global()))
+    } else {
+        Ok(Storage::Local(local_backup_dir()?))
     }
+}
 
-    Ok(final_name)
+pub async fn preview_backup(filename: String, webdav: bool) -> Result<BackupScope> {
+    let bytes = storage(webdav)?.read(&filename).await?;
+    archive::preview(&app_home_dir()?, &bytes)
+}
+
+pub async fn create_manual_backup(webdav: bool) -> Result<()> {
+    let (name, bytes) = {
+        let _backup = backup::BACKUP_LOCK.lock().await;
+        let _profile = crate::config::profiles::PROFILE_WRITE_LOCK.lock().await;
+        let _config = Config::lock_config_write().await;
+        let home = app_home_dir()?;
+        let bytes = AsyncHandler::spawn_blocking(move || archive::create(&home)).await??;
+        let kind = if archive::preview(&app_home_dir()?, &bytes)?.includes_profiles {
+            "full"
+        } else {
+            "settings"
+        };
+        let now = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%f");
+        (format!("{}-backup-{now}-{kind}.zip", std::env::consts::OS), bytes)
+    };
+    storage(webdav)?.write(&name, bytes).await
+}
+
+pub async fn restore_manual_backup(filename: String, webdav: bool, expected: BackupScope) -> Result<()> {
+    let bytes = storage(webdav)?.read(&filename).await?;
+    let _backup = backup::BACKUP_LOCK.lock().await;
+    let _profile = crate::config::profiles::PROFILE_WRITE_LOCK.lock().await;
+    let snapshots = {
+        let _config = Config::lock_config_write().await;
+        archive::restore(&app_home_dir()?, &bytes, expected).await?
+    };
+    if let Err(error) = finalize_restored_verge_config(expected.restores_profiles).await {
+        crate::config::snapshot::restore_files(&snapshots).await?;
+        if let Err(rollback) = finalize_restored_verge_config(expected.restores_profiles).await {
+            logging!(error, Type::Backup, "Failed to reapply local settings: {rollback:#}");
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub async fn import_local_backup(source: String) -> Result<String> {
@@ -210,6 +175,7 @@ pub async fn import_local_backup(source: String) -> Result<String> {
         .ok_or_else(|| anyhow!("Invalid backup file name"))?;
 
     let backup_dir = local_backup_dir()?;
+    backup::validate_filename(file_name)?;
     let target_path = backup_dir.join(file_name);
 
     if target_path == source_path {
@@ -229,31 +195,6 @@ pub async fn import_local_backup(source: String) -> Result<String> {
         .map_err(|err| anyhow!("Failed to import backup file: {err:#?}"))?;
 
     Ok(file_name.to_string().into())
-}
-
-async fn move_file(from: PathBuf, to: PathBuf) -> Result<()> {
-    if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent).await?;
-    }
-
-    match fs::rename(&from, &to).await {
-        Ok(_) => Ok(()),
-        Err(rename_err) => {
-            // Rename can fail across filesystems; fall back to copy then remove.
-            logging!(
-                warn,
-                Type::Backup,
-                "Failed to rename backup file directly, fallback to copy/remove: {rename_err:#?}"
-            );
-            fs::copy(&from, &to)
-                .await
-                .map_err(|err| anyhow!("Failed to copy backup file: {err:#?}"))?;
-            fs::remove_file(&from)
-                .await
-                .map_err(|err| anyhow!("Failed to remove temp backup file: {err:#?}"))?;
-            Ok(())
-        }
-    }
 }
 
 pub async fn list_local_backup() -> Result<Vec<LocalBackupFile>> {
@@ -279,7 +220,14 @@ pub async fn list_local_backup() -> Result<Vec<LocalBackupFile>> {
             .modified()
             .map(|time| chrono::DateTime::<Utc>::from(time).to_rfc3339())
             .unwrap_or_default();
+        if backup::validate_filename(file_name).is_err() {
+            continue;
+        }
+        let scope = std::fs::File::open(&path)
+            .ok()
+            .and_then(|file| archive::inspect(backup_dir.parent()?, file).ok());
         backups.push(LocalBackupFile {
+            scope,
             filename: file_name.into(),
             path: path.to_string_lossy().into(),
             last_modified: last_modified.into(),
@@ -293,6 +241,7 @@ pub async fn list_local_backup() -> Result<Vec<LocalBackupFile>> {
 
 pub async fn delete_local_backup(filename: String) -> Result<()> {
     let backup_dir = local_backup_dir()?;
+    backup::validate_filename(&filename)?;
     let target_path = backup_dir.join(filename.as_str());
     if !target_path.exists() {
         logging!(warn, Type::Backup, "Local backup file not found: {}", filename);
@@ -302,38 +251,11 @@ pub async fn delete_local_backup(filename: String) -> Result<()> {
     Ok(())
 }
 
-pub async fn restore_local_backup(filename: String) -> Result<()> {
-    let backup_dir = local_backup_dir()?;
-    let target_path = backup_dir.join(filename.as_str());
-    if !target_path.exists() {
-        return Err(anyhow!("Backup file not found: {}", filename));
-    }
-
-    let (webdav_url, webdav_username, webdav_password) = {
-        let verge = Config::verge().await;
-        let verge = verge.latest_arc();
-        (
-            verge.webdav_url.clone(),
-            verge.webdav_username.clone(),
-            verge.webdav_password.clone(),
-        )
-    };
-
-    let file = AsyncHandler::spawn_blocking(move || std::fs::File::open(&target_path)).await??;
-    let mut zip = zip::ZipArchive::new(file)?;
-    let _profile_write = crate::config::profiles::PROFILE_WRITE_LOCK.lock().await;
-    zip.extract(app_home_dir()?)?;
-    finalize_restored_verge_config(webdav_url, webdav_username, webdav_password).await?;
-    Ok(())
-}
-
 pub async fn export_local_backup(filename: String, destination: String) -> Result<()> {
     let backup_dir = local_backup_dir()?;
+    backup::validate_filename(&filename)?;
     let source_path = backup_dir.join(filename.as_str());
-    if !source_path.exists() {
-        return Err(anyhow!("Backup file not found: {}", filename));
-    }
-
+    anyhow::ensure!(source_path.symlink_metadata()?.is_file(), "Invalid backup path");
     let dest_path = PathBuf::from(destination.as_str());
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent).await?;

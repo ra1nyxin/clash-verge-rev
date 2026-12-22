@@ -1,5 +1,4 @@
-use crate::constants::files::DNS_CONFIG;
-use crate::{config::Config, process::AsyncHandler, utils::dirs};
+use crate::{config::Config, utils::dirs};
 use anyhow::Error;
 use arc_swap::{ArcSwap, ArcSwapOption};
 use backon::{ConstantBuilder, Retryable as _};
@@ -7,16 +6,8 @@ use clash_verge_logging::{Type, logging};
 use once_cell::sync::OnceCell;
 use reqwest_dav::list_cmd::{ListEntity, ListFile, ListMultiStatus};
 use smartstring::alias::String;
-use std::{
-    collections::HashMap,
-    env::{consts::OS, temp_dir},
-    io::Write as _,
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, env::consts::OS, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{fs, time::timeout};
-use zip::write::SimpleFileOptions;
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -182,11 +173,9 @@ impl WebDavClient {
         self.clients.store(Arc::new(HashMap::new()));
     }
 
-    pub async fn upload(&self, file_path: PathBuf, file_name: String) -> Result<(), Error> {
+    async fn upload(&self, file_content: bytes::Bytes, file_name: &str) -> Result<(), Error> {
         let client = self.get_client(Operation::Upload).await?;
         let webdav_path: String = format!("{}/{}", dirs::BACKUP_DIR, file_name).into();
-
-        let file_content = fs::read(&file_path).await?;
 
         let backoff = ConstantBuilder::default()
             .with_delay(Duration::from_millis(500))
@@ -207,19 +196,15 @@ impl WebDavClient {
         .await
     }
 
-    pub async fn download(&self, filename: String, storage_path: PathBuf) -> Result<(), Error> {
+    async fn download(&self, filename: &str) -> Result<Vec<u8>, Error> {
         let client = self.get_client(Operation::Download).await?;
         let path = format!("{}/{}", dirs::BACKUP_DIR, filename);
 
         let fut = async {
             let response = client.get(path.as_str()).await?;
-            let content = response.bytes().await?;
-            fs::write(&storage_path, &content).await?;
-            Ok::<(), Error>(())
+            Ok::<_, Error>(response.bytes().await?.to_vec())
         };
-
-        timeout(Duration::from_secs(TIMEOUT_DOWNLOAD), fut).await??;
-        Ok(())
+        timeout(Duration::from_secs(TIMEOUT_DOWNLOAD), fut).await?
     }
 
     pub async fn list(&self) -> Result<Vec<ListFile>, Error> {
@@ -269,53 +254,44 @@ fn parse_webdav_list(xml: &str) -> Result<Vec<ListEntity>, reqwest_dav::Error> {
     multi_status.responses.into_iter().map(ListEntity::try_from).collect()
 }
 
-pub async fn create_backup() -> Result<(String, PathBuf), Error> {
-    let now = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-    let zip_file_name: String = format!("{OS}-backup-{now}.zip").into();
-    let zip_path = temp_dir().join(zip_file_name.as_str());
+pub mod archive;
+#[cfg(test)]
+mod tests;
 
-    let value = zip_path.clone();
-    let file = AsyncHandler::spawn_blocking(move || std::fs::File::create(&value)).await??;
-    let mut zip = zip::ZipWriter::new(file);
-    zip.add_directory("profiles/", SimpleFileOptions::default())?;
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+/// Binding changes must acquire this before the profile/configuration locks.
+pub static BACKUP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    if let Ok(mut entries) = fs::read_dir(dirs::app_profiles_dir()?).await {
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.is_file() {
-                let file_name_os = entry.file_name();
-                let file_name = file_name_os
-                    .to_str()
-                    .ok_or_else(|| anyhow::Error::msg("Invalid file name encoding"))?;
-                let backup_path = format!("profiles/{}", file_name);
-                zip.start_file(backup_path, options)?;
-                let file_content = fs::read(&path).await?;
-                zip.write_all(&file_content)?;
+pub enum Storage<'a> {
+    Local(PathBuf),
+    WebDav(&'a WebDavClient),
+}
+
+pub fn validate_filename(name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        archive::single_filename(name) && name.to_ascii_lowercase().ends_with(".zip"),
+        "Invalid backup filename"
+    );
+    Ok(())
+}
+
+impl Storage<'_> {
+    pub async fn read(&self, name: &str) -> anyhow::Result<Vec<u8>> {
+        validate_filename(name)?;
+        match self {
+            Self::Local(dir) => {
+                let path = dir.join(name);
+                anyhow::ensure!(path.symlink_metadata()?.is_file(), "Invalid backup path");
+                Ok(fs::read(path).await?)
             }
+            Self::WebDav(client) => client.download(name).await,
         }
     }
-    zip.start_file(dirs::CLASH_CONFIG, options)?;
-    zip.write_all(fs::read(dirs::clash_path()?).await?.as_slice())?;
 
-    let verge_text = fs::read_to_string(dirs::verge_path()?).await?;
-    let mut verge_config: serde_json::Value = serde_yaml_ng::from_str(&verge_text)?;
-    if let Some(obj) = verge_config.as_object_mut() {
-        obj.remove("webdav_username");
-        obj.remove("webdav_password");
-        obj.remove("webdav_url");
+    pub async fn write(&self, name: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
+        validate_filename(name)?;
+        match self {
+            Self::Local(dir) => crate::utils::help::save_bytes(&dir.join(name), &bytes).await,
+            Self::WebDav(client) => client.upload(bytes.into(), name).await.inspect_err(|_| client.reset()),
+        }
     }
-    zip.start_file(dirs::VERGE_CONFIG, options)?;
-    zip.write_all(serde_yaml_ng::to_string(&verge_config)?.as_bytes())?;
-
-    let dns_config_path = dirs::app_home_dir()?.join(DNS_CONFIG);
-    if dns_config_path.exists() {
-        zip.start_file(DNS_CONFIG, options)?;
-        zip.write_all(fs::read(&dns_config_path).await?.as_slice())?;
-    }
-
-    zip.start_file(dirs::PROFILE_YAML, options)?;
-    zip.write_all(fs::read(dirs::profiles_path()?).await?.as_slice())?;
-    zip.finish()?;
-    Ok((zip_file_name, zip_path))
 }

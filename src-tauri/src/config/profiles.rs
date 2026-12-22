@@ -95,7 +95,7 @@ impl IProfiles {
     }
 
     pub async fn new() -> Self {
-        let path = match dirs::profiles_path() {
+        let root = match dirs::app_home_dir() {
             Ok(p) => p,
             Err(err) => {
                 logging!(error, Type::Config, "{err}");
@@ -103,7 +103,21 @@ impl IProfiles {
             }
         };
 
+        Self::load_at_startup(&root).await
+    }
+
+    pub(crate) async fn load_at_startup(root: &Path) -> Self {
+        let path = root.join(dirs::PROFILE_YAML);
+        let allow_defaults = super::subscription_sync::profiles_allowed(root);
+        if allow_defaults && matches!(path.try_exists(), Ok(false)) {
+            return Self {
+                items: Some(Vec::new()),
+                ..Self::default()
+            };
+        }
         match help::read_yaml::<Self>(&path).await {
+            // None suppresses both default template writes and orphan cleanup.
+            Ok(profiles) if profiles.items.is_none() && !allow_defaults => profiles,
             Ok(mut profiles) => {
                 let items = profiles.items.get_or_insert_with(Vec::new);
                 let mut profiles_changed = false;
@@ -129,7 +143,9 @@ impl IProfiles {
                     }
                 }
 
-                if profiles_changed && let Err(err) = profiles.save_file().await {
+                if profiles_changed
+                    && let Err(err) = help::save_yaml(&path, &profiles, Some("# Profiles Config for Clash Verge")).await
+                {
                     logging!(error, Type::Config, "无法保存已清理的 profiles.yaml: {err}");
                 }
                 profiles
@@ -272,43 +288,6 @@ impl IProfiles {
         }
 
         Ok(())
-    }
-
-    /// Updates fields returned by a remote profile refresh.
-    async fn update_item(&mut self, uid: &str, item: &mut PrfItem) -> Result<()> {
-        if self.items.is_none() {
-            self.items = Some(vec![]);
-        }
-
-        let _ = self.get_item(uid)?;
-
-        if let Some(items) = self.items.as_mut() {
-            for each in items.iter_mut() {
-                if each.uid.as_deref() == Some(uid) {
-                    each.extra = item.extra;
-                    each.updated = item.updated;
-                    each.home = item.home.to_owned();
-                    each.option = PrfOption::merge(each.option.as_ref(), item.option.as_ref());
-                    if let Some(file_data) = item.file_data.take() {
-                        let file = each.file.take();
-                        let file =
-                            file.unwrap_or_else(|| item.file.take().unwrap_or_else(|| format!("{}.yaml", uid).into()));
-
-                        each.file = Some(file.clone());
-
-                        let path = dirs::app_profiles_dir()?.join(file.as_str());
-
-                        fs::write(&path, file_data.as_bytes())
-                            .await
-                            .with_context(|| format!("failed to write to file \"{file}\""))?;
-                    }
-
-                    break;
-                }
-            }
-        }
-
-        self.save_file().await
     }
 
     pub(crate) fn plan_delete_item(&mut self, uid: &str) -> Result<(bool, ProfileDeletePlan)> {
@@ -580,14 +559,81 @@ pub(crate) async fn profiles_save_file_safe() -> Result<()> {
         .await
 }
 
-pub(crate) async fn profiles_update_item_safe(index: &str, item: &mut PrfItem) -> Result<()> {
-    Config::profiles()
-        .await
+pub(crate) async fn profiles_update_item_safe(
+    profiles: &Draft<IProfiles>,
+    root: &Path,
+    original: &PrfItem,
+    item: PrfItem,
+) -> Result<()> {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
+    profiles
         .with_data_modify(|mut profiles| async move {
-            profiles.update_item(index, item).await?;
-            Ok((profiles, ()))
+            let uid = original.uid.as_deref().context("Missing subscription ID")?;
+            let active = profiles.current.as_deref().is_none_or(|id| id == uid);
+            let rollback = (active && crate::APP_HANDLE.get().is_some()).then(|| profiles.clone());
+            let current = profiles
+                .items
+                .as_mut()
+                .and_then(|items| items.iter_mut().find(|i| i.uid.as_deref() == Some(uid)))
+                .context("Subscription removed while updating")?;
+            if current.url != original.url || current.option != original.option || current.file != original.file {
+                bail!("Subscription changed while updating");
+            }
+            let file = current
+                .file
+                .get_or_insert_with(|| format!("{uid}.yaml").into())
+                .as_str();
+            IProfiles::validate_profile_file(file)?;
+            let dir = root.join("profiles");
+            let temp = tempfile::Builder::new()
+                .prefix("R")
+                .suffix(".yaml")
+                .rand_bytes(16)
+                .tempfile_in(&dir)?
+                .into_temp_path();
+            fs::write(&temp, item.file_data.context("Missing subscription body")?.as_bytes()).await?;
+            let staged = if rollback.is_some() {
+                // Keep the old cache addressable until both the core and manifest accept the new one.
+                current.file = Some(
+                    temp.file_name()
+                        .and_then(|s| s.to_str())
+                        .context("Invalid cache name")?
+                        .into(),
+                );
+                Some(temp)
+            } else {
+                temp.persist(dir.join(file))?;
+                None
+            };
+            // Request overrides and proxy fallback are transient. Keep the user's saved options.
+            current.download_failure = None;
+            current.extra = item.extra;
+            current.updated = item.updated;
+            current.home = item.home;
+            if profiles.current.is_none() {
+                profiles.current = Some(uid.into());
+            }
+            if let (Some(previous), Some(temp)) = (rollback, staged) {
+                let guard = match crate::core::CoreManager::global()
+                    .update_config_forced_with_profiles(&profiles, &previous)
+                    .await?
+                {
+                    Ok(guard) => guard,
+                    Err(outcome) => bail!("{outcome}"),
+                };
+                temp.keep()?;
+                return Ok((profiles, Some(guard)));
+            }
+            help::save_yaml(
+                &root.join("profiles.yaml"),
+                &profiles,
+                Some("# Profiles Config for Clash Verge"),
+            )
+            .await?;
+            Ok((profiles, None))
         })
         .await
+        .map(drop)
 }
 
 #[derive(Debug, PartialEq, Eq)]

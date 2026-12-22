@@ -42,6 +42,7 @@ interface IConfigData {
     'auto-route': boolean
     'auto-redirect'?: boolean
     'auto-detect-interface': boolean
+    'dns-mode'?: string
     'dns-hijack': string[]
     'route-exclude-address'?: string[]
     'strict-route': boolean
@@ -218,8 +219,9 @@ interface IClashInfo {
 }
 
 interface IProfileItem {
+  download_failure?: 'too_large' | 'unavailable'
   uid: string
-  type?: 'local' | 'remote' | 'merge' | 'script'
+  type?: 'local' | 'remote' | 'merge' | 'script' | 'rules'
   name?: string
   desc?: string
   file?: string
@@ -883,7 +885,6 @@ interface IVergeConfig {
   enable_auto_launch?: boolean
   enable_silent_start?: boolean
   enable_system_proxy?: boolean
-  enable_dns_settings?: boolean
   proxy_auto_config?: boolean
   pac_file_content?: string
   proxy_host?: string
@@ -923,9 +924,6 @@ interface IVergeConfig {
   default_latency_timeout?: number
   enable_builtin_enhanced?: boolean
   auto_log_clean?: 0 | 1 | 2 | 3 | 4
-  enable_auto_backup_schedule?: boolean
-  auto_backup_interval_hours?: number
-  auto_backup_on_change?: boolean
   proxy_layout_column?: number
   test_list?: IVergeTestItem[]
   webdav_url?: string
@@ -935,6 +933,11 @@ interface IVergeConfig {
   enable_hover_jump_navigator?: boolean
   hover_jump_navigator_delay?: number
   enable_external_controller?: boolean
+}
+
+interface IBackupScope {
+  includesProfiles: boolean
+  restoresProfiles: boolean
 }
 
 interface IWebDavFile {
@@ -947,6 +950,7 @@ interface IWebDavFile {
 }
 
 interface ILocalBackupFile {
+  scope: IBackupScope | null
   filename: string
   path: string
   last_modified: string

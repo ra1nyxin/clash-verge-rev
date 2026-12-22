@@ -5,18 +5,29 @@ import { useEffect, useState } from 'react'
 const isDocumentVisible = () =>
   typeof document === 'undefined' || document.visibilityState === 'visible'
 
-export const useVisibility = () => {
-  const [visible, setVisible] = useState(isDocumentVisible)
+export const useVisibility = ({ waitForWindow = false } = {}) => {
+  const [visible, setVisible] = useState(
+    () => !waitForWindow && isDocumentVisible(),
+  )
 
   useEffect(() => {
     let mounted = true
+    let revision = 0
     let visibilityTimer: ReturnType<typeof setTimeout> | null = null
     const appWindow = getCurrentWindow()
 
     const updateVisible = async () => {
-      const windowVisible = await appWindow.isVisible().catch(() => true)
-      if (mounted) {
-        setVisible(isDocumentVisible() && windowVisible)
+      const current = ++revision
+      if (!isDocumentVisible()) {
+        setVisible(false)
+        return
+      }
+      const [windowVisible, minimized] = await Promise.all([
+        appWindow.isVisible().catch(() => true),
+        waitForWindow && appWindow.isMinimized().catch(() => false),
+      ])
+      if (mounted && current === revision) {
+        setVisible(isDocumentVisible() && windowVisible && !minimized)
       }
     }
 
@@ -34,7 +45,10 @@ export const useVisibility = () => {
       void updateVisible()
     }
 
-    const handlePointerDown = () => setVisible(true)
+    const handlePointerDown = () => {
+      revision++
+      setVisible(isDocumentVisible())
+    }
 
     document.addEventListener('focus', handleVisibleEvent)
     document.addEventListener('pointerdown', handlePointerDown)
@@ -45,6 +59,7 @@ export const useVisibility = () => {
     const unlistenCloseRequested = appWindow.listen(
       TauriEvent.WINDOW_CLOSE_REQUESTED,
       () => {
+        revision++
         setVisible(false)
         updateVisibleSoon()
       },
@@ -64,7 +79,7 @@ export const useVisibility = () => {
       void unlistenFocusChanged.then((unlisten) => unlisten())
       void unlistenCloseRequested.then((unlisten) => unlisten())
     }
-  }, [])
+  }, [waitForWindow])
 
   return visible
 }

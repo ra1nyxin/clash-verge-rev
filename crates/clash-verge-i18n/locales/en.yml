@@ -91,3 +91,17 @@ tray:
     systemProxy: System Proxy
     tun: TUN
     profile: Profile
+
+appUpdate:
+  busy: An update check or installation is already in progress.
+  prompt: "You are running v{current}. Download, verify and install v{version} from {repository}? The app will restart after installation."
+  channel: Signed updates are unavailable for this build or the source does not match its repository.
+  manifest: The update manifest is invalid or incomplete.
+  target: The installation format is unknown or the package architecture is incompatible.
+  download: Download failed. Check your network connection and available disk space.
+  signature: The signature or signed file name is invalid. Installation stopped.
+  install: Authorization was cancelled or installation failed. Check system messages and installation permissions.
+  restart: Automatic restart failed after installation. Restart the app manually.
+  manual: "Get the correct installer from https://github.com/{repository}/releases."
+  rollback: Installation and rollback both failed. Check the installed package and service before restarting.
+  rollbackUnavailable: The current installer or its signature could not be downloaded for rollback. Installation stopped.

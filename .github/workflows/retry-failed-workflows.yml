@@ -21,13 +21,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Retry failed jobs
+      - name: Retry workflows
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
+          options=(--failed)
+          if [[ "$WORKFLOW" == 'Auto Build' ]]; then
+            [[ "$RUN_BRANCH" == dev ]] || exit 0
+            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq '.object.sha')
+            [[ "$RUN_SHA" == "$head" ]] || exit 0
+            # A new attempt changes the installer version for every target.
+            options=()
+          fi
           for attempt in 1 2 3; do
-            if timeout 120 gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"; then
+            if timeout 120 gh run rerun "$RUN_ID" "${options[@]}" --repo "$GITHUB_REPOSITORY"; then
               exit 0
             fi
 

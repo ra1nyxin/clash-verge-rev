@@ -1,0 +1,47 @@
+{
+  "platforms": {
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNGlSdGxWMEhnRnVtQUtGWENXOGlBRCsvNzgyQWlwcmVybVNMWS9wTHJXQjlneVEvZzM5RFlPMzBadW1WY21NVnJpdkpXZkZrM2UvTWlVTzJZR3pYaHdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODE4CWZpbGU6Y2xhc2gtMi42LjEyOS1hcm02NC5hcHAudGFyLmd6CjFKSEtsZTFNOUhlb3dpS0wvRnlYSVM0NWFTN3Foa21DUmlyS0dxbFlLamY1ZEdGZkNobEpIT1VzUFI3c0xGdFVWNExJMVh4TjROdzhHVWk5UnlKUERnPT0K",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-arm64.app.tar.gz"
+    },
+    "darwin-x86_64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNHBsNGNJdkJQZ0JlRmkyQ2NnWlk3aStUcjVWV3N5Y0N0UHgvV3BEOWMzMU5qemVyNXB0c2xzWDB1TmtDS1JtNzhTVkVVR09KVVVRcHJ0SEtGWUttZGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODE4CWZpbGU6Y2xhc2gtMi42LjEyOS14NjQuYXBwLnRhci5negpHckxGeW5kQ0hOUFFCTk9JTXNPUUJmcjRKcTAxRWcwZERBMXdHMXJRZFl4Y0kvb290b0p4Y0JHRWt5bng2RjlSYkxydE90YUJ6T3JhM0NQNTU0L1ZBZz09Cg==",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-x64.app.tar.gz"
+    },
+    "linux-aarch64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNHVhNUZFL0pMSTFMUEdQMUlwZ1EvZzBFY1lnVGxuanJtYjVEZ1BWcGFOdDhNVThFWmQrdVd6VjByWkJGcFpJZFlGejRwaEpGQ0tCNTM0eGkzZ3NRbGdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODE5CWZpbGU6Y2xhc2gtMi42LjEyOS1hcm02NC5kZWIKVmFqSlNQR3FwOVM5T0ZMaXJxRzBqVFNRaVRCSFdCaU44S0p0QXozMVlESkNSYVJQdllUcmVUQlJDQ1hxQk82LzZQbjZUb1V3eVVzcVpqYmQ2Z2NEQmc9PQo=",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-arm64.deb"
+    },
+    "linux-aarch64-rpm": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNHF2QXBhQ2tobjVoYTl6WVhxSWNjWUpkQ1BHK3RvYmRBR2todi9nZ2w1MlVKcWthOG9lWGJxT1JtZDJRVlJPQUV4SlZLOVJXcHZoYm9nUkJhcDB3andRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODE5CWZpbGU6Y2xhc2gtMi42LjEyOS1hcm02NC5ycG0KVkROQml4YWRRVmtuZVdQcXJCbENhcHBCN0lIV21RL044enk3WUlPYVQ1bXlzM0dEYUd1UGxlK2tkRkN5MXpGcGlabVpoczJ1dDl5Q3ArbnJKaFd2QVE9PQo=",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-arm64.rpm"
+    },
+    "linux-armv7-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNG1yZC9TV0lRa0tRdStkb2QxUjl6VlNlaExiM0FTckVmSkdxbU5pcVBRYnozZmRhVHMzZ21iYWNnTmtVbElGWmwyZ05QQmRMYlp0NTNHT3VCNkswQkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODE5CWZpbGU6Y2xhc2gtMi42LjEyOS1hcm12Ny5kZWIKOGJQbEMzVGVGTWtVem0wckZqb1UyQUZhaFdncG84UXR1SXBFcUJXY2JpYThJSEh3UFFvbHZ3YUI0T1U0MDNoSU5KalE4UUsvb1lzVVVwV2UzYkNuQ2c9PQo=",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-armv7.deb"
+    },
+    "linux-armv7-rpm": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNHRKZ0kwcWNOSGFuZmswZ29MTDZpekRyWkthNWgxQ29OREFBOTZTb3paRFZUYlg4M3c5WkhLZWptVWp0VlhlTDVyMEpTZmJONCswbWRBTHFMQWU1NmdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODE5CWZpbGU6Y2xhc2gtMi42LjEyOS1hcm12Ny5ycG0KaCt5Vng4QlFNSVBCeFlJVmNaaGNQbkVSTjQ3Zkl5dGhrYVdOcllZWkJUODY2N1lqa2hPTVpZYUFLczJLd1RoM1RvaUthak9BUUR6VHpheHFFakYyRGc9PQo=",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-armv7.rpm"
+    },
+    "linux-x86_64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNHBpSnRNL2FRWnhybFVDN3RGaFJFL0d1ekpOLzRnb2RWYXYvMkF5TEFaWE5NSWJDYkNjQjN0V2QyYkpZTithdE5NWGxVQmZWemxkRFp2UDZrcTJzeWc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODIwCWZpbGU6Y2xhc2gtMi42LjEyOS14NjQuZGViCldCUUpMMFk5SzlmWlVFS2V3RlMyZGdNR2tOM1FQSzhMTGM0UUNQSWU1WWl0MnFvaExaK3BkYUI3UXRoZ0VCMmZQdkpoR1FZZWYyQStkc3FKaTNuMERBPT0K",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-x64.deb"
+    },
+    "linux-x86_64-rpm": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNGtDZTV5NC95TE1mY29vRnp5ZjhDMWpOTGcxc0UrR1VXUFhvc3h2ZC8xYTdkQ0t6Y2hBa0FNdTNXUFBCVWtEcEEyL1FRcUlPQzVHWUxsZHIrbFdxNXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODIwCWZpbGU6Y2xhc2gtMi42LjEyOS14NjQucnBtCkhOMHl5cURqTnVYTUFBaDA0KzAwWm9sSUYxMERwelV4ZS9YWnNYMVdhc2ZoUHZPY0N3d2NGcUVJTmpDVDFuYmc5NzdHbmUvNW1VUXFNZU9qMjIxTkFRPT0K",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-x64.rpm"
+    },
+    "windows-aarch64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNGhwb1daNWlLVTFCMWhaR0s1KzZrSk5yREoybFlWY1hXUlRTVlM4TVJ2OFFLN3BOU2phNU9RMG1HdGpDNU9rQmptZUxCVVlnS1k0bWVYWVdBcmQ3SWdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODIwCWZpbGU6Y2xhc2gtMi42LjEyOS1hcm02NC1zZXR1cC5leGUKMnBkK2hCMzZaMEtieUpjK1lESXV6RTMvT3RRMDVaVTNqcTNhMk9PZXFEZkZTbVlNSFFaWG1hNGxDSnpBRUpaYm5KRTFDU1JvVzh2eWxhMFBIZ0tnRFE9PQo=",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-arm64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNHBIa2sweUZFa00vOFZ0NEpBdHJGSzBIS1VmRnlFMTdLbFpIVldQejl3WWhpSml1dThBcldubFdvWk9ZTkh2d2drMk9SUGpJRVZRb0tiL3gwNVIvcHdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODIwCWZpbGU6Y2xhc2gtMi42LjEyOS14NjQtc2V0dXAuZXhlCkNnMjE3MERNcGtxY1llTWNJYW04Y2w5ZTNSZE1qY2ZPR0VzclBwaXdnb1F5cU9FK3dhYjJKbUw4NWRWUUg4Y3NJblMzWW4yV21OaEJjU3d3V0poV0RBPT0K",
+      "url": "https://github.com/sample/fork/releases/download/autobuild-2.6.129/clash-2.6.129-x64-setup.exe"
+    }
+  },
+  "repository": "sample/fork",
+  "version": "2.6.129",
+  "manifestSignature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTN1A0cGo0MmVGNGo0WVpjZkJtWVZManhlanMzUEgyVlRqNGhaaE1QR0NuTmdIczBjRlloTXUzS3BkUXllQW5uMW9DdHFDdlU4cmhHNUc0MVNKSGhiNTRBejBFOGk3eGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzMxODIxCWZpbGU6bWFuaWZlc3QuanNvbgpYT2Q4clJWNkl5TU9YSTUwdUY0Y0lIc1laM3QxM1pnZ20xM2ZxV3RwT1hFL2UyZm1UeGc4MUROT2xpNjBCZEI1ZFRmRVFublhENFJYOXZVOEZHQzZEUT09Cg=="
+}

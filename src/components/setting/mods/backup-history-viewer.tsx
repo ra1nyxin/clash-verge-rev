@@ -26,11 +26,13 @@ import { useTranslation } from 'react-i18next'
 import { BaseDialog, BaseLoadingOverlay } from '@/components/base'
 import { useVerge } from '@/hooks/use-verge'
 import {
+  backupIncludesProfiles,
   deleteLocalBackup,
   deleteWebdavBackup,
   exportLocalBackup,
   listLocalBackup,
   listWebDavBackup,
+  previewBackup,
   restartApp,
   restoreLocalBackup,
   restoreWebDavBackup,
@@ -42,6 +44,8 @@ import {
   setWebdavStatus,
 } from '@/services/webdav-status'
 
+import { BackupScopeLabel } from './backup-scope-label'
+
 dayjs.extend(customParseFormat)
 dayjs.extend(relativeTime)
 
@@ -51,6 +55,7 @@ const FILENAME_PATTERN = /\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}/
 type BackupSource = 'local' | 'webdav'
 type PendingConfirmation = {
   action: 'delete' | 'restore'
+  scope?: IBackupScope
   filename: string
   source: BackupSource
 } | null
@@ -65,6 +70,7 @@ interface BackupHistoryViewerProps {
 }
 
 interface BackupRow {
+  scope: IBackupScope | null
   filename: string
   platform: string
   backup_time: dayjs.Dayjs | null
@@ -100,7 +106,10 @@ export const BackupHistoryViewer = ({
   const isBusy = loading || isRestoring || isRestarting || isConfirming
 
   const buildRow = useCallback(
-    (item: ILocalBackupFile | IWebDavFile): BackupRow | null => {
+    (
+      item: ILocalBackupFile | IWebDavFile,
+      profilesAllowed: boolean,
+    ): BackupRow | null => {
       const { filename, last_modified } = item
       if (!filename.toLowerCase().endsWith('.zip')) return null
 
@@ -119,7 +128,22 @@ export const BackupHistoryViewer = ({
         ? parsedFromName
         : parsedFromModified
 
+      const legacy =
+        /^(windows|linux|macos)-backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-auto-.+)?\.zip$/i.test(
+          filename,
+        )
+      const includesProfiles = legacy || filename.endsWith('-full.zip')
+      const scope =
+        'scope' in item
+          ? item.scope
+          : includesProfiles || filename.endsWith('-settings.zip')
+            ? {
+                includesProfiles,
+                restoresProfiles: profilesAllowed && includesProfiles,
+              }
+            : null
       return {
+        scope,
         filename,
         platform,
         backup_time: backupTime ?? null,
@@ -158,9 +182,10 @@ export const BackupHistoryViewer = ({
         if (!isLocal) {
           setWebdavStatus(webdavSignature, 'ready')
         }
+        const profilesAllowed = !isLocal && (await backupIncludesProfiles())
         setRows(
           list
-            .map((item) => buildRow(item))
+            .map((item) => buildRow(item, profilesAllowed))
             .filter((item): item is BackupRow => item !== null)
             .sort((a, b) =>
               a.sort_value === b.sort_value
@@ -212,10 +237,23 @@ export const BackupHistoryViewer = ({
     setPendingConfirmation({ action: 'delete', filename, source })
   }
 
-  const handleRestore = (filename: string) => {
-    if (isRestoring || isRestarting) return
-    setPendingConfirmation({ action: 'restore', filename, source })
-  }
+  const handleRestore = useLockFn(async (filename: string) => {
+    if (isBusy) return
+    setLoading(true)
+    try {
+      const scope = await previewBackup(filename, !isLocal)
+      setRows((rows) =>
+        rows.map((row) =>
+          row.filename === filename ? { ...row, scope } : row,
+        ),
+      )
+      setPendingConfirmation({ action: 'restore', filename, source, scope })
+    } catch (error) {
+      showNotice.error(error)
+    } finally {
+      setLoading(false)
+    }
+  })
 
   const handleConfirmAction = useLockFn(async () => {
     if (!pendingConfirmation) return
@@ -235,10 +273,12 @@ export const BackupHistoryViewer = ({
         setPendingConfirmation(null)
         await fetchRows()
       } else {
+        const { scope } = pendingConfirmation
+        if (!scope) return
         if (actionIsLocal) {
-          await restoreLocalBackup(filename)
+          await restoreLocalBackup(filename, scope)
         } else {
-          await restoreWebDavBackup(filename)
+          await restoreWebDavBackup(filename, scope)
         }
         setPendingConfirmation(null)
         showNotice.success('settings.modals.backup.messages.restoreSuccess')
@@ -251,6 +291,7 @@ export const BackupHistoryViewer = ({
         }, 1000)
       }
     } catch (error) {
+      if (action === 'restore') setPendingConfirmation(null)
       console.error(error)
       showNotice.error(error)
     } finally {
@@ -365,6 +406,16 @@ export const BackupHistoryViewer = ({
                         sx={{ wordBreak: 'break-all', fontWeight: 500 }}
                       >
                         {row.filename}
+                        {row.scope && (
+                          <Typography
+                            component="span"
+                            sx={{ display: 'block' }}
+                            variant="caption"
+                            color="text.secondary"
+                          >
+                            <BackupScopeLabel scope={row.scope} />
+                          </Typography>
+                        )}
                       </Typography>
                     }
                     secondary={
@@ -403,7 +454,7 @@ export const BackupHistoryViewer = ({
                           <IconButton
                             size="small"
                             disabled={isBusy}
-                            onClick={() => handleRestore(row.filename)}
+                            onClick={() => void handleRestore(row.filename)}
                           >
                             <RestoreRounded fontSize="small" />
                           </IconButton>
@@ -463,6 +514,18 @@ export const BackupHistoryViewer = ({
         <Typography variant="body2" sx={{ wordBreak: 'break-word' }}>
           {confirmMessage}
         </Typography>
+        {pendingConfirmation?.scope && (
+          <Typography variant="body2" sx={{ mt: 1 }}>
+            <BackupScopeLabel scope={pendingConfirmation.scope} />
+            {pendingConfirmation.scope.includesProfiles &&
+              !pendingConfirmation.scope.restoresProfiles && (
+                <>
+                  <br />
+                  {t('settings.modals.backup.scope.protected')}
+                </>
+              )}
+          </Typography>
+        )}
         {pendingConfirmation?.filename && (
           <Typography
             variant="caption"

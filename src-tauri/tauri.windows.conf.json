@@ -15,6 +15,7 @@
         "displayLanguageSelector": true,
         "languages": ["SimpChinese", "English", "Russian"],
         "installMode": "perMachine",
+        "installerHooks": "./packages/windows/service-upgrade.nsh",
         "template": "./packages/windows/installer.nsi"
       }
     }

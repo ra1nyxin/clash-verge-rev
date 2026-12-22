@@ -533,6 +533,11 @@ export async function prepareDevRuntime(mode, dependencies = {}) {
     dependencies.prepareService ?? prepareDevelopmentService
   let serviceDirectory
   if (mode === 'service') {
+    if (dependencies.replaceSystemService !== true) {
+      throw new Error(
+        'This command may replace the shared Clash Verge system service. Use pnpm dev:sidecar for unprivileged development, or pnpm dev:service --replace-system-service to proceed.',
+      )
+    }
     serviceDirectory = await ensureService()
   } else if (mode === 'dev' || mode === 'trace' || mode === 'sidecar') {
     serviceDirectory = await prepareService()
@@ -547,7 +552,12 @@ async function run() {
   if (process.argv[2] === '--anchor') {
     await runDevAnchor(process.argv[3])
   } else {
-    const { mode, serviceDirectory } = await prepareDevRuntime(process.argv[2])
+    const { mode, serviceDirectory } = await prepareDevRuntime(
+      process.argv[2],
+      {
+        replaceSystemService: process.argv.includes('--replace-system-service'),
+      },
+    )
     if (serviceDirectory) {
       process.env[developmentServiceDirectoryEnvironment] = serviceDirectory
     }

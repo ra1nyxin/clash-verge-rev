@@ -155,13 +155,19 @@ impl Config {
             return Ok(());
         }
 
+        let mut added = false;
         if profiles.latest_arc().get_item("Merge").is_err() {
+            added = true;
             let merge_item = &mut PrfItem::from_merge(Some("Merge".into()));
             profiles_append_item_to_safe(profiles, merge_item).await?;
         }
         if profiles.latest_arc().get_item("Script").is_err() {
             let script_item = &mut PrfItem::from_script(Some("Script".into()));
             profiles_append_item_to_safe(profiles, script_item).await?;
+            added = true;
+        }
+        if added {
+            profiles.data_arc().save_file().await?;
         }
         Ok(())
     }

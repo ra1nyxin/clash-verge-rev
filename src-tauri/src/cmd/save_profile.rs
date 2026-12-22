@@ -7,7 +7,6 @@ use crate::{
         CoreManager, handle,
         validate::{CoreConfigValidator, ValidationOutcome},
     },
-    module::auto_backup::{AutoBackupManager, AutoBackupTrigger},
     utils::dirs,
 };
 use clash_verge_logging::{Type, logging};
@@ -22,14 +21,9 @@ pub async fn save_profile_file(index: String, file_data: Option<String>) -> CmdR
         None => return Ok(ValidationOutcome::Valid),
     };
 
-    let backup_trigger = match index.as_str() {
-        "Merge" => Some(AutoBackupTrigger::GlobalMerge),
-        "Script" => Some(AutoBackupTrigger::GlobalScript),
-        _ => None,
-    };
-
-    // 在异步操作前获取必要元数据并释放锁
-    let (rel_path, is_merge_file, is_script_file, affects_runtime) = {
+    // Keep temporary edits out of snapshots until validation or rollback completes.
+    let _guard = crate::config::profiles::PROFILE_WRITE_LOCK.lock().await;
+    let (rel_path, is_merge_file, is_script_file, affects_runtime, portable) = {
         let profiles = Config::profiles().await;
         let profiles_guard = profiles.latest_arc();
         let item = profiles_guard.get_item(&index).stringify_err()?;
@@ -37,7 +31,13 @@ pub async fn save_profile_file(index: String, file_data: Option<String>) -> CmdR
         let path = item.file.clone().ok_or("file field is null")?;
         let is_script = item.itype.as_ref().is_some_and(|t| t == "script") || path.ends_with(".js");
         let affects_runtime = profile_affects_runtime(&profiles_guard, &index);
-        (path, is_merge, is_script, affects_runtime)
+        (
+            path,
+            is_merge,
+            is_script,
+            affects_runtime,
+            item.itype.as_deref() != Some("remote"),
+        )
     };
 
     let profiles_dir = dirs::app_profiles_dir().stringify_err()?;
@@ -74,7 +74,7 @@ pub async fn save_profile_file(index: String, file_data: Option<String>) -> CmdR
         is_merge_file
     );
 
-    let changes_applied = handle_saved_profile_file(
+    let outcome = handle_saved_profile_file(
         &file_path_str,
         &file_path,
         &original_content,
@@ -84,14 +84,10 @@ pub async fn save_profile_file(index: String, file_data: Option<String>) -> CmdR
         affects_runtime,
     )
     .await?;
-
-    if changes_applied.is_valid()
-        && let Some(trigger) = backup_trigger
-    {
-        AutoBackupManager::trigger_backup(trigger);
+    if portable && outcome.is_valid() && original_content != file_data {
+        crate::feat::subscription_sync::changed();
     }
-
-    Ok(changes_applied)
+    Ok(outcome)
 }
 
 async fn restore_original(

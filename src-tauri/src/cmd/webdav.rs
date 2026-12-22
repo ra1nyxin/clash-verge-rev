@@ -1,4 +1,5 @@
 use super::CmdResult;
+use crate::core::backup::archive::BackupScope;
 use crate::{
     cmd::StringifyErr as _,
     config::{Config, IVerge},
@@ -26,7 +27,7 @@ pub async fn save_webdav_config(url: String, username: String, password: String)
 
 #[tauri::command]
 pub async fn create_webdav_backup() -> CmdResult<()> {
-    feat::create_backup_and_upload_webdav().await.stringify_err()
+    feat::create_manual_backup(true).await.stringify_err()
 }
 
 #[tauri::command]
@@ -40,8 +41,8 @@ pub async fn delete_webdav_backup(filename: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn restore_webdav_backup(filename: String) -> CmdResult<()> {
-    feat::restore_webdav_backup(filename)
+pub async fn restore_webdav_backup(filename: String, expected: BackupScope) -> CmdResult<()> {
+    feat::restore_manual_backup(filename, true, expected)
         .await
         .map_err(|error| super::proxy_aware_error(&error))
 }

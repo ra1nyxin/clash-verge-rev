@@ -96,11 +96,13 @@
       "system": "系统"
     },
     "clash": {
+      "confirmDnsOverride": "当前订阅包含节点解析或域名解析策略。使用本机 DNS 设置将覆盖这些策略，可能导致节点无法连接。是否仍要为此订阅启用 DNS 覆写？",
+      "dnsOverrideDisabled": "订阅的 DNS 策略已改变，已为该订阅关闭 DNS 覆写。请在设置中检查后重新启用。",
       "title": "Clash 设置",
       "form": {
         "fields": {
           "allowLan": "局域网连接",
-          "dnsOverwrite": "DNS 覆写",
+          "dnsOverwrite": "DNS 覆写（当前订阅）",
           "ipv6": "IPv6",
           "unifiedDelay": "统一延迟",
           "logLevel": "日志等级",
@@ -320,6 +322,46 @@
         "autoEnterHint": "关闭窗口后，轻量模式将在 {{n}} 分钟后自动激活"
       }
     },
+    "subscriptionSync": {
+      "title": "订阅配置同步",
+      "description": "订阅配置加密同步到 GitHub Gist",
+      "password": "同步密码",
+      "unbound": "未绑定",
+      "waiting": "已绑定，等待首次修改",
+      "synced": "已同步",
+      "choose": "找到多个 Secret Gist，请选择要使用的 Gist",
+      "partial": "已同步，部分订阅下载失败，请在订阅页手动更新",
+      "conflict": "本机和云端的订阅配置不同，请选择保留哪一份",
+      "push": "保留本机，覆盖云端",
+      "pull": "保留云端，覆盖本机",
+      "later": "稍后决定",
+      "offline": "暂时无法连接 GitHub，请检查网络后重新验证",
+      "token": "访问被拒绝，请检查 Token 有效期和 Gist 权限",
+      "missing": "已绑定的 Secret Gist 不可用，请检查访问权限和可见性",
+      "incomplete": "无法完整读取 Gist，已停止同步",
+      "storage": "无法读取或保存绑定和本机凭据，请重新验证",
+      "decrypt": "密码错误或快照已损坏，请重新验证",
+      "local": "无法读取或应用订阅配置，请检查本机文件",
+      "connect": "绑定",
+      "verify": "重新验证",
+      "remove": "解除绑定",
+      "confirm": "确认解除",
+      "removeInfo": "解除后将停止同步，保留本机订阅和云端数据",
+      "conflictLabel": "配置冲突",
+      "pushTitle": "覆盖云端配置",
+      "pullTitle": "覆盖本机配置",
+      "pushInfo": "将用本机订阅配置覆盖云端，云端的更改将丢失",
+      "pullInfo": "将用云端订阅配置覆盖本机，本机的更改将丢失",
+      "overwrite": "确认覆盖",
+      "scope": "通过 GitHub Gist 在多台设备间同步订阅链接、本地订阅和覆写配置（含脚本）",
+      "backupNote": "绑定后，本地和 WebDAV 仅备份应用设置",
+      "sync": "立即同步",
+      "syncing": "正在同步",
+      "disconnecting": "正在解除绑定",
+      "getToken": "获取 Token ↗",
+      "tokenHint": "勾选 gist 权限即可",
+      "openFailed": "无法打开 GitHub 页面"
+    },
     "backup": {
       "title": "备份设置",
       "tabs": {
@@ -363,17 +405,12 @@
         "confirmDelete": "确认删除此备份文件吗？",
         "confirmRestore": "确认恢复此份文件吗？"
       },
-      "auto": {
-        "title": "自动备份",
-        "scheduleLabel": "启用定时备份",
-        "scheduleHelper": "按设定频率在后台创建本地备份文件。",
-        "intervalLabel": "备份频率",
-        "changeLabel": "关键变更时自动备份",
-        "changeHelper": "全局扩展覆写配置/脚本更改后自动备份。",
-        "options": {
-          "hours": "每 {{n}} 小时",
-          "days": "每 {{n}} 天"
-        }
+      "scope": {
+        "full": "归档包含应用设置和订阅（含链接和正文）",
+        "settings": "归档仅含应用设置",
+        "restoreFull": "本次将恢复应用设置和订阅",
+        "restoreSettings": "本次仅恢复应用设置，保留本机订阅",
+        "protected": "跨设备恢复订阅请使用「订阅配置同步」。"
       },
       "manual": {
         "title": "手动备份",
@@ -489,11 +526,13 @@
         "routeExcludeAddress": "排除自定义网段",
         "strictRoute": "严格路由",
         "autoDetectInterface": "自动选择流量出口接口",
+        "dnsMode": "DNS 模式",
         "dnsHijack": "DNS 劫持",
         "mtu": "最大传输单元",
         "autoRedirect": "自动重定向"
       },
       "tooltips": {
+        "dnsMode": "Auto 使用平台默认行为。Disabled 不设置系统 DNS。Native 使用 TUN 地址。Hijack 还会拦截其他网卡的 53 端口流量，Windows 需启用严格路由，Linux 需启用自动重定向。",
         "dnsHijack": "多个 DNS 服务器请使用 , 分隔",
         "autoRedirect": "自动配置 nftables/iptables 的 TCP 重定向"
       },

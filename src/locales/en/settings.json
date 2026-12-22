@@ -96,11 +96,13 @@
       "system": "System"
     },
     "clash": {
+      "confirmDnsOverride": "This profile defines DNS policies for proxies or domains. Replacing them with local DNS settings may prevent connections. Enable DNS override for this profile?",
+      "dnsOverrideDisabled": "The profile DNS policy changed. DNS override was turned off for that profile. Review it in Settings before enabling it again.",
       "title": "Clash Setting",
       "form": {
         "fields": {
           "allowLan": "Allow LAN",
-          "dnsOverwrite": "DNS Overwrite",
+          "dnsOverwrite": "DNS Override (current profile)",
           "ipv6": "IPv6",
           "unifiedDelay": "Unified Delay",
           "logLevel": "Log Level",
@@ -320,6 +322,46 @@
         "autoEnterHint": "When closing the window, LightWeight Mode will be automatically activated after {{n}} minutes"
       }
     },
+    "subscriptionSync": {
+      "title": "Subscription sync",
+      "description": "Sync encrypted profiles to GitHub Gist",
+      "password": "Sync password",
+      "unbound": "Disconnected",
+      "waiting": "Connected. Waiting for the first edit",
+      "synced": "Synced",
+      "choose": "Choose one of the matching secret Gists",
+      "partial": "Synced. Retry failed downloads manually on the Profiles page",
+      "conflict": "Local and cloud profiles differ. Choose which version to keep",
+      "push": "Keep local, overwrite cloud",
+      "pull": "Keep cloud, overwrite local",
+      "later": "Decide later",
+      "offline": "GitHub is unavailable. Check your connection and verify again",
+      "token": "Access denied. Check your token and Gist permissions",
+      "missing": "Secret Gist unavailable. Check access and visibility",
+      "incomplete": "Sync stopped because the Gist response was incomplete",
+      "storage": "Cannot read or save local credentials or binding. Verify again",
+      "decrypt": "Wrong password or damaged snapshot. Verify again",
+      "local": "Unable to read or apply profiles. Check your local files",
+      "connect": "Connect",
+      "verify": "Verify again",
+      "remove": "Disconnect",
+      "confirm": "Confirm disconnect",
+      "removeInfo": "Sync will stop. Local profiles and cloud data will be kept",
+      "conflictLabel": "Conflict",
+      "pushTitle": "Overwrite cloud profiles",
+      "pullTitle": "Overwrite local profiles",
+      "pushInfo": "Replacing cloud profiles with local profiles will discard cloud changes",
+      "pullInfo": "Replacing local profiles with cloud profiles will discard local changes",
+      "overwrite": "Confirm overwrite",
+      "scope": "Sync subscription links, local profiles and overrides (including scripts) across devices via GitHub Gist",
+      "backupNote": "While connected, local and WebDAV backups include only app settings",
+      "sync": "Sync now",
+      "syncing": "Syncing",
+      "disconnecting": "Disconnecting",
+      "getToken": "Get token ↗",
+      "tokenHint": "Select only the gist scope",
+      "openFailed": "Unable to open GitHub"
+    },
     "backup": {
       "title": "Backup Setting",
       "tabs": {
@@ -363,17 +405,12 @@
         "confirmDelete": "Confirm to delete this backup file?",
         "confirmRestore": "Confirm to restore this backup file?"
       },
-      "auto": {
-        "title": "Automatic backup",
-        "scheduleLabel": "Enable scheduled backup",
-        "scheduleHelper": "Create local backups in the background at the configured interval.",
-        "intervalLabel": "Backup frequency",
-        "changeLabel": "Backup on critical changes",
-        "changeHelper": "Automatically backup when Global Extend Config/Script changes.",
-        "options": {
-          "hours": "Every {{n}} hours",
-          "days": "Every {{n}} days"
-        }
+      "scope": {
+        "full": "Archive includes settings and profiles, including links and contents.",
+        "settings": "Archive contains settings only.",
+        "restoreFull": "Restore settings and profiles.",
+        "restoreSettings": "Restore settings only and keep local profiles.",
+        "protected": "Use profile sync to transfer profiles between devices."
       },
       "manual": {
         "title": "Manual backup",
@@ -489,11 +526,13 @@
         "routeExcludeAddress": "Route Exclude Address",
         "strictRoute": "Strict Route",
         "autoDetectInterface": "Auto Detect Interface",
+        "dnsMode": "DNS Mode",
         "dnsHijack": "DNS Hijack",
         "mtu": "Max Transmission Unit",
         "autoRedirect": "Auto Redirect"
       },
       "tooltips": {
+        "dnsMode": "Auto uses platform defaults. Disabled leaves system DNS unchanged. Native uses the TUN address. Hijack also intercepts port 53 on other interfaces and requires Strict Route on Windows or Auto Redirect on Linux.",
         "dnsHijack": "Please use , to separate multiple DNS servers",
         "autoRedirect": "Automatically configures nftables/iptables TCP redirects"
       },

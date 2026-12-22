@@ -44,6 +44,7 @@ export default defineConfig([
             `vite.config.mts`,
             'scripts/*.mjs',
             'tests/*.ts',
+            'tests/*.tsx',
             'src/polyfills/*.js',
             'tests/*.mjs',
           ],
