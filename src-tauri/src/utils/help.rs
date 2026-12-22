@@ -154,15 +154,15 @@ fn quote_plain_short_ids(yaml: &str) -> Cow<'_, str> {
 fn plain_short_id_at(yaml: &str, key: usize) -> Option<Range<usize>> {
     let bytes = yaml.as_bytes();
     let before = bytes.get(..key)?;
-    let flow = matches!(
-        before.iter().rev().find(|byte| !byte.is_ascii_whitespace()),
-        Some(b'{' | b',')
-    );
     let line_start = before
         .iter()
         .rev()
         .take_while(|&&byte| byte != b'\n')
         .all(|&byte| is_blank(byte));
+    let flow = matches!(
+        before.iter().rev().find(|byte| !byte.is_ascii_whitespace()),
+        Some(b'{' | b',')
+    ) || (line_start && follows_commented_delimiter(yaml.get(..key)?));
     if !flow && !line_start {
         return None;
     }
@@ -182,6 +182,23 @@ fn plain_short_id_at(yaml: &str, key: usize) -> Option<Range<usize>> {
         return None;
     }
     Some(start..start + len)
+}
+
+// A comment can separate a flow delimiter from a key on the next line.
+fn follows_commented_delimiter(before: &str) -> bool {
+    let Some(line) = before
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|s| !s.is_empty() && !s.starts_with('#'))
+    else {
+        return false;
+    };
+    line.ends_with(['{', ','])
+        || line.match_indices('#').any(|(i, _)| {
+            line.get(..i)
+                .is_some_and(|prefix| prefix.ends_with([' ', '\t']) && prefix.trim_end().ends_with(['{', ',']))
+        })
 }
 
 fn ends_plain_short_id(rest: &[u8], flow: bool) -> bool {
@@ -449,4 +466,26 @@ pub fn snapshot_path(original_path: &Path) -> Result<PathBuf> {
     })?;
 
     Ok(temp_path)
+}
+
+#[cfg(test)]
+mod short_id_tests {
+    use super::{Path, short_id_tolerant};
+
+    #[test]
+    fn comments_before_flow_short_ids_preserve_text() -> serde_yaml_ng::Result<()> {
+        let yaml = "reality-opts: {public-key: k, # note\n  # more\n  short-id: 1234e123}\n";
+        let (_, value) = short_id_tolerant(yaml, Path::new("profile.yaml"))?;
+        assert_eq!(value["reality-opts"]["short-id"], "1234e123");
+        Ok(())
+    }
+
+    #[test]
+    fn block_short_id_with_a_comma_is_not_split() -> serde_yaml_ng::Result<()> {
+        let yaml = "short-id: 1234e123\nreality-opts: # note\n  short-id: dead,beef\n";
+        let (_, value) = short_id_tolerant(yaml, Path::new("profile.yaml"))?;
+        assert_eq!(value["short-id"], "1234e123");
+        assert_eq!(value["reality-opts"]["short-id"], "dead,beef");
+        Ok(())
+    }
 }
