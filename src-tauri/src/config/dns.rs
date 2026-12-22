@@ -11,6 +11,38 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+pub(crate) fn is_legacy_dns_key(key: &str) -> bool {
+    matches!(
+        key,
+        "enable"
+            | "listen"
+            | "ipv6"
+            | "ipv6-timeout"
+            | "prefer-h3"
+            | "respect-rules"
+            | "use-hosts"
+            | "use-system-hosts"
+            | "enhanced-mode"
+            | "fake-ip-range"
+            | "fake-ip-range6"
+            | "fake-ip-filter"
+            | "fake-ip-filter-mode"
+            | "fake-ip-ttl"
+            | "cache-algorithm"
+            | "cache-size"
+            | "cache-max-size"
+            | "nameserver"
+            | "default-nameserver"
+            | "fallback"
+            | "fallback-filter"
+            | "nameserver-policy"
+            | "proxy-server-nameserver"
+            | "proxy-server-nameserver-policy"
+            | "direct-nameserver"
+            | "direct-nameserver-follow-policy"
+    )
+}
+
 static DNS_WRITE: Mutex<()> = Mutex::const_new(());
 
 #[derive(Serialize)]

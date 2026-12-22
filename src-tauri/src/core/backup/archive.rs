@@ -1,4 +1,4 @@
-use crate::config::{IVerge, snapshot, subscription_sync::profiles_allowed};
+use crate::config::{IVerge, dns::is_legacy_dns_key, snapshot, subscription_sync::profiles_allowed};
 use anyhow::{Result, bail, ensure};
 use serde_yaml_ng::{Mapping, Value};
 use std::{
@@ -299,36 +299,7 @@ fn validated_settings(name: &str, bytes: &[u8], destination: Option<&Path>) -> R
                         | "global-client-fingerprint"
                 )
             } else {
-                matches!(
-                    key,
-                    "dns"
-                        | "hosts"
-                        | "enable"
-                        | "listen"
-                        | "ipv6"
-                        | "ipv6-timeout"
-                        | "prefer-h3"
-                        | "respect-rules"
-                        | "use-hosts"
-                        | "use-system-hosts"
-                        | "enhanced-mode"
-                        | "fake-ip-range"
-                        | "fake-ip-range6"
-                        | "fake-ip-filter"
-                        | "fake-ip-filter-mode"
-                        | "nameserver"
-                        | "default-nameserver"
-                        | "nameserver-policy"
-                        | "fallback"
-                        | "fallback-filter"
-                        | "proxy-server-nameserver"
-                        | "proxy-server-nameserver-policy"
-                        | "direct-nameserver"
-                        | "direct-nameserver-follow-policy"
-                        | "cache-algorithm"
-                        | "cache-size"
-                        | "fake-ip-ttl"
-                )
+                matches!(key, "dns" | "hosts") || is_legacy_dns_key(key)
             };
             ensure!(allowed, "Unsupported setting in {name}");
         }

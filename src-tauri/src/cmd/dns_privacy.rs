@@ -4,7 +4,7 @@ pub mod probe;
 use crate::{
     config::{
         Config,
-        dns::{DnsBatch, DnsOverrides},
+        dns::{DnsBatch, DnsOverrides, is_legacy_dns_key},
         profiles::PROFILE_WRITE_LOCK,
         snapshot::{capture_files, restore_files},
     },
@@ -200,39 +200,7 @@ fn parse_template(text: &str) -> Result<Mapping> {
     if !shared.contains_key("dns") {
         // Older versions stored the bare DNS section.
         let hosts = shared.remove("hosts");
-        ensure!(
-            !shared.is_empty()
-                && shared.keys().all(|key| matches!(
-                    key.as_str(),
-                    Some(
-                        "enable"
-                            | "listen"
-                            | "ipv6"
-                            | "ipv6-timeout"
-                            | "prefer-h3"
-                            | "respect-rules"
-                            | "use-hosts"
-                            | "use-system-hosts"
-                            | "enhanced-mode"
-                            | "fake-ip-range"
-                            | "fake-ip-range6"
-                            | "fake-ip-filter"
-                            | "fake-ip-filter-mode"
-                            | "fake-ip-ttl"
-                            | "cache-algorithm"
-                            | "cache-max-size"
-                            | "nameserver"
-                            | "default-nameserver"
-                            | "fallback"
-                            | "fallback-filter"
-                            | "nameserver-policy"
-                            | "proxy-server-nameserver"
-                            | "proxy-server-nameserver-policy"
-                            | "direct-nameserver"
-                            | "direct-nameserver-follow-policy"
-                    )
-                ))
-        );
+        ensure!(!shared.is_empty() && shared.keys().all(|key| key.as_str().is_some_and(is_legacy_dns_key)));
         let dns = std::mem::take(&mut shared);
         if let Some(hosts) = hosts {
             shared.insert("hosts".into(), hosts);
@@ -484,6 +452,10 @@ mod tests {
     fn preview_preserves_legacy_hosts_and_rejects_unrelated_data() -> Result<()> {
         let shared = parse_template("nameserver: [system]\nhosts: {corp: 127.0.0.1}")?;
         assert_eq!(shared["hosts"]["corp"], "127.0.0.1");
+        for key in ["cache-size", "cache-max-size"] {
+            let parsed = parse_template(&format!("{key}: 512"))?;
+            assert_eq!(parsed["dns"][key].as_u64(), Some(512));
+        }
         assert!(parse_template("nameserver: [system]\nsecret: private").is_err());
         Ok(())
     }

@@ -58,6 +58,20 @@ fn backup_checks_local_binding_each_time_even_when_credentials_are_unreadable() 
     Ok(())
 }
 
+#[test]
+fn backup_accepts_both_legacy_dns_cache_keys() -> Result<()> {
+    let home = device()?;
+    let path = home.join("dns_config.yaml");
+    for key in ["cache-size", "cache-max-size"] {
+        fs::write(&path, format!("{key}: 512"))?;
+        let bytes = archive::create(&home)?;
+        archive::preview(&home, &bytes)?;
+    }
+    fs::write(&path, "unknown-field: 512")?;
+    assert!(archive::create(&home).is_err());
+    Ok(())
+}
+
 fn legacy() -> Result<Vec<u8>> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
