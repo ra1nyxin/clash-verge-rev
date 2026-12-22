@@ -41,6 +41,17 @@ Var ServiceResult
     Pop $0
   !macroend
 
+  !macro ResumeService
+    SimpleSC::ServiceIsRunning "clash_verge_service"
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+    ${AndIf} $1 == 0
+      SimpleSC::StartService "clash_verge_service" "" 30
+      Pop $0
+    ${EndIf}
+  !macroend
+
   !macro StopService
     SimpleSC::StopService "clash_verge_service" 1 30
     Pop $0
@@ -67,11 +78,22 @@ Function ReinstallVergeService
   StrCpy $ServiceResult $0
   ${If} $ServiceStartType != 2
     !insertmacro RestoreStartType
-    ${IfThen} $0 != 0 ${|} StrCpy $ServiceResult $0 ${|}
+    ${If} $ServiceResult == 0
+      StrCpy $ServiceResult $0
+    ${EndIf}
+  ${EndIf}
+  ; The installer can fail after stopping the previous service. Keep its
+  ; original error even if recovery also fails.
+  ${If} $ServiceWasRunning == 1
+  ${AndIf} $ServiceResult != 0
+    !insertmacro ResumeService
+    ${IfThen} $0 != 0 ${|} DetailPrint "Could not resume Clash Verge service ($0)" ${|}
   ${EndIf}
   ${If} $ServiceWasRunning == 0
     !insertmacro StopService
-    ${IfThen} $0 != 0 ${|} StrCpy $ServiceResult $0 ${|}
+    ${If} $ServiceResult == 0
+      StrCpy $ServiceResult $0
+    ${EndIf}
   ${EndIf}
   ${If} $ServiceResult != 0
     DetailPrint "Clash Verge service upgrade failed ($ServiceResult)"
