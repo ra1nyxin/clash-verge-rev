@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 296" width="1200" height="296" role="img" aria-labelledby="name description">
+<title id="name">Clash Verge Rev</title>
+<desc id="description">规则分流示意。连接经规则匹配后，可走代理、直接连接或被拦截。</desc>
+<defs>
+  <linearGradient id="night" x2="1" y2=".3"><stop stop-color="#101b35"/><stop offset="1" stop-color="#11294b"/></linearGradient>
+  <linearGradient id="blue"><stop stop-color="#75c8ff"/><stop offset="1" stop-color="#8aabff"/></linearGradient>
+  <pattern id="dots" width="23" height="23" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#769ed7" opacity=".32"/></pattern>
+  <path id="route" d="M755 148 H784 C863 148 833 62 914 62 H1049"/>
+  <g id="server" stroke="currentColor" stroke-width="3.5" fill="none"><rect x="-19" y="-16" width="38" height="13" rx="4"/><rect x="-19" y="3" width="38" height="13" rx="4"/><path d="M-12 -10 h4 M-12 10 h4"/></g>
+</defs>
+<rect width="1200" height="296" rx="24" fill="url(#night)"/>
+<rect x="642" y="11" width="543" height="274" fill="url(#dots)"/>
+<g font-family="Segoe UI,Arial,sans-serif">
+<text x="60" y="152" font-size="81" font-weight="700" letter-spacing="-3" fill="#f8fbff">Clash Verge <tspan fill="url(#blue)">Rev</tspan></text>
+<text x="65" y="209" font-size="25" font-weight="600" letter-spacing="2.8" fill="#b2c8e8">MIHOMO STABLE<tspan fill="#5b91d5">　/　</tspan>TAURI 2</text>
+</g>
+<g stroke-linecap="round" stroke-linejoin="round" fill="none">
+<g stroke-width="5"><path d="M668 148 H755" stroke="#a5c8ff"/><use href="#route" stroke="#6ab2ff"/><path d="M756 148 H1049" stroke="#58dbc5"/><use href="#route" transform="translate(0 296) scale(1 -1)" stroke="#ffab93"/></g>
+<circle cx="669" cy="148" r="8" fill="#d3e7ff"/>
+<path d="M748 117 Q755 110 762 117 L786 141 Q793 148 786 155 L762 179 Q755 186 748 179 L724 155 Q717 148 724 141Z" fill="#2362b1" stroke="#8fc3ff" stroke-width="3"/>
+<path d="M743 148 H766 M757 139l9 9-9 9" stroke="#fff" stroke-width="4"/>
+<g stroke-width="3" fill="#112747">
+<circle cx="1085" cy="62" r="34" stroke="#6ab2ff"/><circle cx="1085" cy="148" r="34" stroke="#58dbc5"/><circle cx="1085" cy="234" r="34" stroke="#ffab93"/></g>
+<use href="#server" x="1085" y="62" color="#96ceff"/>
+<g stroke-width="3" stroke="#74ecd7"><circle cx="1085" cy="148" r="18"/><ellipse cx="1085" cy="148" rx="8" ry="18"/><path d="M1067 148h36"/></g>
+<g stroke-width="4" stroke="#ffab93"><circle cx="1085" cy="234" r="17"/><path d="M1073 222l24 24"/></g>
+<g stroke-width="3" fill="#132949"><circle cx="967" cy="62" r="6" stroke="#6ab2ff"/><circle cx="902" cy="148" r="6" stroke="#58dbc5"/><circle cx="938" cy="234" r="6" stroke="#ffab93"/></g>
+</g></svg>
