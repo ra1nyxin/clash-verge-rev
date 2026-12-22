@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 296" width="1200" height="296" role="img" aria-labelledby="name description">
-<title id="name">Clash Verge Rev</title>
+<title id="name">Clash Verge Rev 精简版</title>
 <desc id="description">规则分流示意。连接经规则匹配后，可走代理、直接连接或被拦截。</desc>
 <defs>
   <linearGradient id="night" x2="1" y2=".3"><stop stop-color="#101b35"/><stop offset="1" stop-color="#11294b"/></linearGradient>
@@ -12,7 +12,7 @@
 <rect x="642" y="11" width="543" height="274" fill="url(#dots)"/>
 <g font-family="Segoe UI,Arial,sans-serif">
 <text x="60" y="152" font-size="81" font-weight="700" letter-spacing="-3" fill="#f8fbff">Clash Verge <tspan fill="url(#blue)">Rev</tspan></text>
-<text x="65" y="209" font-size="25" font-weight="600" letter-spacing="2.8" fill="#b2c8e8">MIHOMO STABLE<tspan fill="#5b91d5">　/　</tspan>TAURI 2</text>
+<text x="64" y="215" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="39" font-weight="700" letter-spacing="4" fill="#74ecd7">精简版</text>
 </g>
 <g stroke-linecap="round" stroke-linejoin="round" fill="none">
 <g stroke-width="5"><path d="M668 148 H755" stroke="#a5c8ff"/><use href="#route" stroke="#6ab2ff"/><path d="M756 148 H1049" stroke="#58dbc5"/><use href="#route" transform="translate(0 296) scale(1 -1)" stroke="#ffab93"/></g>
