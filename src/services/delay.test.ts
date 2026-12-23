@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   delayProxyByName,
   healthcheckNodeInProvider,
 } from 'tauri-plugin-mihomo-api'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('tauri-plugin-mihomo-api', () => ({
   delayProxyByName: vi.fn(async () => ({ delay: 120 })),
@@ -69,6 +69,28 @@ describe('group delay completion', () => {
 })
 
 describe('delay cache retention', () => {
+  test('ignores late updates until a node rejoins and keeps chain results', async () => {
+    const manager = new DelayManager()
+    const updates: number[] = []
+    manager.setListener('a', 'g', ({ delay }) => updates.push(delay))
+    manager.retainProxyGroups([{ name: 'g', members: [] }], ['chain-mode'])
+    manager.setDelay('a', 'g', 20)
+    manager.setDelay('a', 'chain-mode', 30)
+    await flush()
+    expect(updates).toEqual([])
+
+    manager.retainProxyGroups(
+      [{ name: 'g', members: [{ name: 'a' }] }],
+      ['chain-mode'],
+    )
+    expect(manager.getDelay('a', 'g')).toBe(-1)
+    expect(manager.getDelay('a', 'chain-mode')).toBe(30)
+    manager.setDelay('a', 'g', 40)
+    await flush()
+    expect(updates).toEqual([40])
+    expect(manager.getDelay('a', 'g')).toBe(40)
+  })
+
   test('removes deleted nodes and rejects their late updates', () => {
     const manager = new DelayManager()
     manager.setDelay('keep', 'g', 10)

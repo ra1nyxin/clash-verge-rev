@@ -30,7 +30,8 @@ export class DelayManager {
     { group: string; name: string }
   >()
   private urlMap = new Map<string, string>()
-  private retainedGroups: Set<string> | null = null
+  // Preserved groups (e.g. chain-mode) accept members outside the proxy view.
+  private retainedGroups?: Map<string, Set<string> | null>
 
   private listenerMap = new Map<string, (update: DelayUpdate) => void>()
 
@@ -49,6 +50,12 @@ export class DelayManager {
   private itemFlushScheduled = false
   private groupFlushScheduled = false
 
+  private retainsMember(group: string, name: string) {
+    if (!this.retainedGroups) return true
+    const members = this.retainedGroups.get(group)
+    return members === null || members?.has(name) === true
+  }
+
   retainProxyGroups(
     groups: readonly {
       name: string
@@ -56,24 +63,18 @@ export class DelayManager {
     }[],
     preservedGroups: readonly string[] = [],
   ) {
-    const retained = new Set([
-      ...groups.map((group) => group.name),
-      ...preservedGroups,
-    ])
-    const membersByGroup = new Map(
-      groups.map((group) => [
-        group.name,
-        new Set(group.members.map((member) => member.name)),
-      ]),
-    )
-    this.retainedGroups = retained
+    this.retainedGroups ??= new Map()
+    const retained = this.retainedGroups
+    retained.clear()
+    for (const group of groups) {
+      const members = new Set<string>()
+      for (const member of group.members) members.add(member.name)
+      retained.set(group.name, members)
+    }
+    for (const group of preservedGroups) retained.set(group, null)
 
     for (const [key, membership] of this.cacheMembership) {
-      const retainedMembers = membersByGroup.get(membership.group)
-      const keep =
-        preservedGroups.includes(membership.group) ||
-        retainedMembers?.has(membership.name)
-      if (keep) continue
+      if (this.retainsMember(membership.group, membership.name)) continue
       this.cacheMembership.delete(key)
       this.cache.delete(key)
       this.pendingItemUpdates.delete(key)
@@ -247,10 +248,9 @@ export class DelayManager {
       updatedAt: Date.now(),
     }
 
-    if (!this.retainedGroups || this.retainedGroups.has(group)) {
-      this.cache.set(key, update)
-      this.cacheMembership.set(key, { group, name })
-    }
+    if (!this.retainsMember(group, name)) return update
+    this.cache.set(key, update)
+    this.cacheMembership.set(key, { group, name })
 
     const queue = this.pendingItemUpdates.get(key)
     if (queue) {

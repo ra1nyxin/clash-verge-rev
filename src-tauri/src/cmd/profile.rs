@@ -1,7 +1,7 @@
 use super::{CmdResult, StringifyErr as _, WithErrorCode as _, coded_error};
 use crate::cmd::validate::{ValidationNoticeTarget, handle_validation_notice};
 use crate::config::profiles;
-use crate::utils::window_manager::WindowManager;
+use crate::utils::{network::SubscriptionTooLarge, window_manager::WindowManager};
 use crate::{
     config::{
         Config, IProfiles, PrfItem, PrfOption,
@@ -67,6 +67,7 @@ pub async fn enhance_profiles() -> CmdResult<ValidationOutcome> {
 pub async fn import_profile(url: std::string::String, option: Option<PrfOption>) -> CmdResult {
     logging!(info, Type::Cmd, "[导入订阅] 开始导入: {}", help::mask_url(&url));
 
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
     let item = &mut match PrfItem::from_url(&url, None, None, option.as_ref()).await {
         Ok(it) => {
             logging!(info, Type::Cmd, "[导入订阅] 下载完成，开始保存配置");
@@ -74,6 +75,9 @@ pub async fn import_profile(url: std::string::String, option: Option<PrfOption>)
         }
         Err(e) => {
             logging!(error, Type::Cmd, "[导入订阅] 下载失败: {}", e);
+            if e.is::<SubscriptionTooLarge>() {
+                return Err(coded_error("PROFILE_TOO_LARGE", e));
+            }
             return Err(coded_error("PROFILE_IMPORT_FAILED", profile_import_error(&e)));
         }
     };
@@ -87,6 +91,7 @@ pub async fn import_profile(url: std::string::String, option: Option<PrfOption>)
         logging!(error, Type::Cmd, "[导入订阅] 保存配置文件失败: {}", e);
         return Err(coded_error("PROFILE_IMPORT_FAILED", e));
     }
+    feat::subscription_sync::changed();
     logging!(info, Type::Cmd, "[导入订阅] 配置文件保存成功");
     if let Some(uid) = &item.uid {
         logging!(info, Type::Cmd, "[导入订阅] 发送配置变更通知: {}", uid);
@@ -99,8 +104,10 @@ pub async fn import_profile(url: std::string::String, option: Option<PrfOption>)
 
 #[tauri::command]
 pub async fn reorder_profile(active_id: String, over_id: String) -> CmdResult {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
     match profiles_reorder_safe(&active_id, &over_id).await {
         Ok(_) => {
+            feat::subscription_sync::changed();
             logging!(info, Type::Cmd, "重新排序配置文件");
             Ok(())
         }
@@ -113,17 +120,20 @@ pub async fn reorder_profile(active_id: String, over_id: String) -> CmdResult {
 
 #[tauri::command]
 pub async fn create_profile(item: PrfItem, file_data: Option<String>) -> CmdResult {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
     match profiles_append_item_with_filedata_safe(&item, file_data).await {
         Ok(_) => {
             profiles_save_file_safe()
                 .await
                 .with_error_code("PROFILE_CREATE_FAILED")?;
+            feat::subscription_sync::changed();
             if let Some(uid) = &item.uid {
                 logging!(info, Type::Cmd, "[创建订阅] 发送配置变更通知: {}", uid);
                 handle::Handle::notify_profile_changed(uid);
             }
             Ok(())
         }
+        Err(err) if err.is::<SubscriptionTooLarge>() => Err(coded_error("PROFILE_TOO_LARGE", err)),
         Err(err) => Err(coded_error("PROFILE_CREATE_FAILED", err)),
     }
 }
@@ -178,6 +188,7 @@ pub async fn delete_profile(index: String) -> CmdResult {
     }
     drop(config_update_guard);
     drop(profile_write_guard);
+    feat::subscription_sync::changed();
 
     if let Err(e) = Tray::global().update_tooltip().await {
         logging!(warn, Type::Cmd, "Warning: 异步更新托盘提示失败: {e}");
@@ -345,7 +356,7 @@ pub async fn patch_profiles_config_by_profile_index(profile_index: String) -> Cm
 
 #[tauri::command]
 pub async fn patch_profile(index: String, profile: PrfItem) -> CmdResult {
-    let profiles = Config::profiles().await;
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
     // Prevent an in-flight restore from overwriting a newer UI or chain selection.
     let records_a_selection = profile.selected.is_some();
 
@@ -353,6 +364,15 @@ pub async fn patch_profile(index: String, profile: PrfItem) -> CmdResult {
         .await
         .with_error_code("PROFILE_UPDATE_FAILED")?;
 
+    if profile.name.is_some()
+        || profile.desc.is_some()
+        || profile.url.is_some()
+        || profile.option.is_some()
+        || profile.file.is_some()
+        || profile.itype.is_some()
+    {
+        feat::subscription_sync::changed();
+    }
     if records_a_selection {
         profiles::supersede_selected_activation();
     }

@@ -30,6 +30,7 @@ type ResultLog = Vec<(String, String)>;
 
 pub(crate) use script::run_script_worker_if_requested;
 #[derive(Debug)]
+#[cfg_attr(test, derive(Default))]
 struct ConfigValues {
     clash_config: Mapping,
     clash_core: Option<String>,
@@ -38,6 +39,7 @@ struct ConfigValues {
     socks_enabled: bool,
     http_enabled: bool,
     enable_dns_settings: bool,
+    pinned_dns: Option<Mapping>,
     enable_external_controller: bool,
     #[cfg(not(target_os = "windows"))]
     redir_enabled: bool,
@@ -150,6 +152,7 @@ async fn get_config_values() -> ConfigValues {
         socks_enabled,
         http_enabled,
         enable_dns_settings,
+        pinned_dns: None,
         enable_external_controller,
         #[cfg(not(target_os = "windows"))]
         redir_enabled,
@@ -643,7 +646,27 @@ fn cleanup_proxy_groups(mut config: Mapping) -> Mapping {
     config
 }
 
-fn disable_provider_background_network(mut config: Mapping) -> Mapping {
+fn disable_inherited_checks(config: &mut Mapping) {
+    // Only Merge and Script may opt in to background checks, even at the inherited interval.
+    if let Some(Value::Sequence(groups)) = config.get_mut("proxy-groups") {
+        for group in groups.iter_mut().filter_map(Value::as_mapping_mut) {
+            group.remove("interval");
+        }
+    }
+
+    if let Some(Value::Mapping(providers)) = config.get_mut("proxy-providers") {
+        for provider in providers.values_mut().filter_map(Value::as_mapping_mut) {
+            let check = provider
+                .entry("health-check".into())
+                .or_insert_with(|| Value::Mapping(Mapping::new()));
+            if let Some(check) = check.as_mapping_mut() {
+                check.insert("enable".into(), false.into());
+            }
+        }
+    }
+}
+
+fn disable_provider_download_intervals(mut config: Mapping) -> Mapping {
     for section in ["proxy-providers", "rule-providers"] {
         let Some(providers) = config.get_mut(section).and_then(Value::as_mapping_mut) else {
             continue;
@@ -653,15 +676,6 @@ fn disable_provider_background_network(mut config: Mapping) -> Mapping {
             if provider.get("type").and_then(Value::as_str) == Some("http") {
                 provider.insert("interval".into(), 0.into());
             }
-
-            if section == "proxy-providers" {
-                let health_check = provider
-                    .entry("health-check".into())
-                    .or_insert_with(|| Value::Mapping(Mapping::new()));
-                if let Some(health_check) = health_check.as_mapping_mut() {
-                    health_check.insert("enable".into(), false.into());
-                }
-            }
         }
     }
 
@@ -670,15 +684,7 @@ fn disable_provider_background_network(mut config: Mapping) -> Mapping {
 
 fn replace_automatic_proxy_groups(mut config: Mapping) -> Mapping {
     const AUTOMATIC_TYPES: &[&str] = &["url-test", "fallback", "load-balance"];
-    const AUTOMATIC_FIELDS: &[&str] = &[
-        "url",
-        "interval",
-        "lazy",
-        "tolerance",
-        "strategy",
-        "max-failed-times",
-        "expected-status",
-    ];
+    const AUTOMATIC_FIELDS: &[&str] = &["tolerance", "strategy", "max-failed-times", "expected-status"];
 
     let Some(groups) = config.get_mut("proxy-groups").and_then(Value::as_sequence_mut) else {
         return config;
@@ -727,43 +733,61 @@ fn ensure_fake_ip_range6(dns: &mut Mapping) {
     }
 }
 
-async fn apply_dns_settings(mut config: Mapping, enable_dns_settings: bool) -> Mapping {
-    if enable_dns_settings && let Ok(app_dir) = dirs::app_home_dir() {
-        let dns_path = app_dir.join(constants::files::DNS_CONFIG);
-
-        if dns_path.exists()
-            && let Ok(dns_yaml) = fs::read_to_string(&dns_path).await
-            && let Ok(dns_config) = serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(&dns_yaml)
-        {
-            if let Some(hosts_value) = dns_config.get("hosts")
-                && hosts_value.is_mapping()
-            {
-                config.insert("hosts".into(), hosts_value.clone());
-                logging!(info, Type::Core, "apply hosts configuration");
-            }
-
-            if let Some(dns_value) = dns_config.get("dns") {
-                if let Some(dns_mapping) = dns_value.as_mapping() {
-                    let mut dns_mapping = dns_mapping.clone();
-                    ensure_fake_ip_range6(&mut dns_mapping);
-                    config.insert("dns".into(), dns_mapping.into());
-                    logging!(info, Type::Core, "apply dns_config.yaml (dns section)");
-                }
-            } else {
-                let mut dns_config = dns_config;
-                ensure_fake_ip_range6(&mut dns_config);
-                config.insert("dns".into(), dns_config.into());
-                logging!(info, Type::Core, "apply dns_config.yaml");
-            }
-        }
+async fn apply_dns_settings(mut config: Mapping, pinned: Option<Mapping>) -> Mapping {
+    let mut template = if let Some(snapshot) = pinned {
+        snapshot
+    } else {
+        let Ok(home) = dirs::app_home_dir() else { return config };
+        let Ok(text) = fs::read_to_string(home.join(constants::files::DNS_CONFIG)).await else {
+            return config;
+        };
+        let Ok(shared) = serde_yaml_ng::from_str::<Mapping>(&text) else {
+            return config;
+        };
+        shared
+    };
+    if let Some(hosts @ Value::Mapping(_)) = template.remove("hosts") {
+        config.insert("hosts".into(), hosts);
     }
-
+    // Legacy templates store DNS fields alongside hosts.
+    let mut dns = match template.remove("dns") {
+        Some(Value::Mapping(dns)) => dns,
+        None => template,
+        Some(_) => return config,
+    };
+    ensure_fake_ip_range6(&mut dns);
+    config.insert("dns".into(), dns.into());
     config
 }
 
 /// Returns the enhanced profile, its original keys, and script logs.
 pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, HashMap<String, ResultLog>)> {
-    let cfg_vals = get_config_values().await;
+    let mut cfg_vals = get_config_values().await;
+    let profile = collect_profile_items(profiles).await?;
+    // Check only the original subscription, before local DNS, Merge or Script.
+    cfg_vals.enable_dns_settings = if let Some(uid) = profiles.current.as_deref() {
+        let store = crate::config::dns::DnsOverrides::new(&dirs::app_home_dir()?, cfg_vals.enable_dns_settings);
+        match store.resolve(uid, &profile.config).await {
+            Ok(state) => {
+                state.notify_if_disabled();
+                cfg_vals.pinned_dns = state.pinned;
+                state.enabled
+            }
+            Err(error) => {
+                logging!(warn, Type::Config, "Cannot verify profile DNS override: {error}");
+                false
+            }
+        }
+    } else {
+        false
+    };
+    Ok(generate_runtime_config(profile, cfg_vals).await)
+}
+
+async fn generate_runtime_config(
+    profile: ProfileItems,
+    cfg_vals: ConfigValues,
+) -> (Mapping, HashSet<String>, HashMap<String, ResultLog>) {
     let ConfigValues {
         clash_config,
         clash_core,
@@ -772,6 +796,7 @@ pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, 
         socks_enabled,
         http_enabled,
         enable_dns_settings,
+        pinned_dns,
         enable_external_controller,
         #[cfg(not(target_os = "windows"))]
         redir_enabled,
@@ -779,7 +804,6 @@ pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, 
         tproxy_enabled,
     } = cfg_vals;
 
-    let profile = collect_profile_items(profiles).await?;
     let config = profile.config;
     let merge_item = profile.merge_item;
     let script_item = profile.script_item;
@@ -809,7 +833,13 @@ pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, 
 
     let config = apply_builtin_scripts(config, clash_core, enable_builtin).await;
     let config = use_tun(config, enable_tun);
-    let config = apply_dns_settings(config, enable_dns_settings).await;
+    let mut config = if enable_dns_settings {
+        apply_dns_settings(config, pinned_dns).await
+    } else {
+        config
+    };
+
+    disable_inherited_checks(&mut config);
 
     let authoritative = AuthoritativeFields::capture(&config, enable_dns_settings);
 
@@ -830,14 +860,14 @@ pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, 
     let config = ensure_lan_bind_address(config);
 
     let config = cleanup_proxy_groups(config);
-    let config = disable_provider_background_network(config);
+    let config = disable_provider_download_intervals(config);
     let config = replace_automatic_proxy_groups(config);
     let config = use_sort(config);
 
     let mut exists_keys_set = HashSet::new();
     exists_keys_set.extend(exists_keys);
 
-    Ok((config, exists_keys_set, result_map))
+    (config, exists_keys_set, result_map)
 }
 
 #[cfg(test)]
@@ -1303,9 +1333,8 @@ mod authoritative_field_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChainItem, ChainType, cleanup_proxy_groups, disable_provider_background_network,
-        ensure_lan_bind_address, process_global_items, process_profile_items,
-        replace_automatic_proxy_groups, use_keys,
+        ChainItem, ChainType, cleanup_proxy_groups, ensure_lan_bind_address, process_global_items,
+        process_profile_items, replace_automatic_proxy_groups, use_keys,
     };
     use std::collections::HashMap;
 
@@ -1545,8 +1574,145 @@ mod tests {
         assert!(!snapshot.contains_key("allow-lan"));
     }
 
-    #[test]
-    fn provider_background_requests_are_disabled_only_in_runtime_config() {
+    #[tokio::test]
+    async fn runtime_applies_pinned_dns_before_local_overrides() {
+        let mut profile = super::ProfileItems {
+            config: mapping("{dns: {enable: false}, hosts: {corp: 127.0.0.2}}"),
+            ..Default::default()
+        };
+        profile.global_merge.data = ChainType::Merge(mapping("{dns: {prefer-h3: true, ipv6: true}}"));
+        let values = super::ConfigValues {
+            enable_dns_settings: true,
+            pinned_dns: Some(mapping("{dns: {enable: true, ipv6: false}, hosts: {corp: 127.0.0.1}}")),
+            ..Default::default()
+        };
+        let (runtime, _, _) = super::generate_runtime_config(profile, values).await;
+        assert_eq!(runtime["hosts"]["corp"], "127.0.0.1");
+        assert_eq!(runtime["dns"]["enable"], true);
+        assert_eq!(runtime["dns"]["ipv6"], false);
+        assert_eq!(runtime["dns"]["prefer-h3"], true);
+    }
+
+    #[tokio::test]
+    async fn runtime_ignores_inherited_intervals_in_profiles_and_editor_groups() {
+        let mut profile = super::ProfileItems {
+            config: mapping(
+                r"
+proxy-groups:
+  - {name: manual, type: select, proxies: [DIRECT], url: https://example.com/custom, interval: 60}
+",
+            ),
+            ..Default::default()
+        };
+        profile.groups_item.data = ChainType::Groups(super::SeqMap {
+            append: vec![mapping("{name: old-editor, type: select, proxies: [DIRECT], interval: 300}").into()],
+            ..Default::default()
+        });
+
+        let (runtime, _, _) = super::generate_runtime_config(profile, Default::default()).await;
+        let groups = runtime["proxy-groups"].as_sequence().expect("groups");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["url"], "https://example.com/custom");
+        for group in groups {
+            assert!(
+                group.get("interval").is_none(),
+                "unexpected background check: {group:?}"
+            );
+        }
+    }
+
+    fn checks_profile() -> super::ProfileItems {
+        super::ProfileItems {
+            config: mapping(
+                r"
+log-level: warning
+proxies: [{name: local, type: direct}]
+proxy-groups:
+  - {name: single, type: select, proxies: [local], interval: 1, lazy: false, url: http://fixture.invalid/direct}
+  - {name: first, type: select, use: [source], interval: 1, url: http://fixture.invalid/first}
+  - {name: second, type: select, use: [source], interval: 1, url: http://fixture.invalid/second}
+proxy-providers:
+  source:
+    type: http
+    path: ./proxies.yaml
+    url: http://fixture.invalid/proxies
+    interval: 1
+    health-check: {enable: true, lazy: false, url: http://fixture.invalid/health, interval: 1}
+rule-providers:
+  block:
+    type: http
+    path: ./rules.yaml
+    behavior: domain
+    interval: 1
+    url: http://fixture.invalid/rules
+rules:
+  - RULE-SET,block,DIRECT
+  - MATCH,first
+",
+            ),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn runtime_allows_explicit_checks_at_the_same_interval() {
+        for global in [true, false] {
+            for scripted in [true, false] {
+                let mut profile = checks_profile();
+                if scripted {
+                    let script = ChainItem::to_script(
+                        "explicit",
+                        r#"function main(config) {
+                            for (const group of config["proxy-groups"]) group.interval = 1
+                            config["proxy-providers"].source["health-check"].enable = true
+                            return config
+                        }"#,
+                    );
+                    if global {
+                        profile.global_script = script;
+                    } else {
+                        profile.script_item = script;
+                    }
+                } else {
+                    let item = if global {
+                        &mut profile.global_merge
+                    } else {
+                        &mut profile.merge_item
+                    };
+                    item.data = ChainType::Merge(profile.config.clone());
+                }
+                let (runtime, _, logs) = super::generate_runtime_config(profile, Default::default()).await;
+                let provider = &runtime["proxy-providers"]["source"];
+                assert_eq!(
+                    provider["health-check"]["enable"], true,
+                    "global={global} script={scripted}: {logs:?}"
+                );
+                assert_eq!(provider["health-check"]["interval"], 1);
+                assert_eq!(runtime["proxy-groups"][0]["interval"], 1);
+                assert_eq!(provider["interval"], 0);
+                assert_eq!(runtime["rule-providers"]["block"]["interval"], 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "set MIHOMO_STABLE to an official Stable binary and put node and 7z on PATH"]
+    async fn runtime_stable_requests_with_and_without_overrides() -> anyhow::Result<()> {
+        let (defaults, _, _) = super::generate_runtime_config(checks_profile(), Default::default()).await;
+        let mut profile = checks_profile();
+        profile.global_merge.data = ChainType::Merge(profile.config.clone());
+        let (enabled, _, _) = super::generate_runtime_config(profile, Default::default()).await;
+
+        let status = std::process::Command::new("node")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/mihomo-background.mjs"))
+            .arg(serde_json::to_string(&[defaults, enabled])?)
+            .status()?;
+        assert!(status.success(), "Mihomo loopback checks failed: {status}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn runtime_disables_inherited_provider_checks_and_downloads() {
         let config = mapping(
             r#"
 proxy-providers:
@@ -1566,7 +1732,11 @@ rule-providers:
 "#,
         );
 
-        let result = disable_provider_background_network(config);
+        let profile = super::ProfileItems {
+            config,
+            ..Default::default()
+        };
+        let (result, _, _) = super::generate_runtime_config(profile, Default::default()).await;
         let proxy_providers = result
             .get("proxy-providers")
             .and_then(serde_yaml_ng::Value::as_mapping)
@@ -1575,13 +1745,22 @@ rule-providers:
             .get("remote")
             .and_then(serde_yaml_ng::Value::as_mapping)
             .expect("remote proxy provider should remain a mapping");
-        assert_eq!(remote_proxy.get("interval").and_then(serde_yaml_ng::Value::as_u64), Some(0));
+        assert_eq!(
+            remote_proxy.get("interval").and_then(serde_yaml_ng::Value::as_u64),
+            Some(0)
+        );
         let health_check = remote_proxy
             .get("health-check")
             .and_then(serde_yaml_ng::Value::as_mapping)
             .expect("health check should remain a mapping");
-        assert_eq!(health_check.get("enable").and_then(serde_yaml_ng::Value::as_bool), Some(false));
-        assert_eq!(health_check.get("interval").and_then(serde_yaml_ng::Value::as_u64), Some(300));
+        assert_eq!(
+            health_check.get("enable").and_then(serde_yaml_ng::Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            health_check.get("interval").and_then(serde_yaml_ng::Value::as_u64),
+            Some(300)
+        );
         assert!(
             proxy_providers
                 .get("local")
@@ -1594,43 +1773,41 @@ rule-providers:
             .and_then(|providers| providers.get("remote"))
             .and_then(serde_yaml_ng::Value::as_mapping)
             .expect("remote rule provider should remain a mapping");
-        assert_eq!(remote_rules.get("interval").and_then(serde_yaml_ng::Value::as_u64), Some(0));
+        assert_eq!(
+            remote_rules.get("interval").and_then(serde_yaml_ng::Value::as_u64),
+            Some(0)
+        );
     }
 
-    #[test]
-    fn automatic_proxy_groups_become_manual_without_scheduling_fields() {
-        let config = mapping(
-            r#"
+    #[tokio::test]
+    async fn runtime_converts_automatic_groups_without_losing_custom_test_urls_or_explicit_checks() {
+        let mut profile = super::ProfileItems {
+            config: mapping(
+                r"
 proxy-groups:
-  - name: automatic
-    type: url-test
-    proxies: [node-a, node-b]
-    url: https://example.com/generate_204
-    interval: 300
-    lazy: true
-    tolerance: 50
-"#,
+  - {name: speed, type: url-test, proxies: [DIRECT, REJECT], url: https://example.com/custom, interval: 60, tolerance: 50}
+  - {name: failover, type: fallback, proxies: [DIRECT], interval: 60}
+  - {name: balanced, type: load-balance, proxies: [DIRECT], interval: 60}
+",
+            ),
+            ..Default::default()
+        };
+        profile.global_script = ChainItem::to_script(
+            "explicit",
+            r#"function main(config) { config["proxy-groups"][1].interval = 60; return config }"#,
         );
-
-        let result = replace_automatic_proxy_groups(config);
-        let group = result
-            .get("proxy-groups")
-            .and_then(serde_yaml_ng::Value::as_sequence)
-            .and_then(|groups| groups.first())
-            .and_then(serde_yaml_ng::Value::as_mapping)
-            .expect("proxy group should remain a mapping");
-
-        assert_eq!(group.get("type").and_then(serde_yaml_ng::Value::as_str), Some("select"));
-        assert_eq!(
-            group
-                .get("proxies")
-                .and_then(serde_yaml_ng::Value::as_sequence)
-                .map(Vec::len),
-            Some(2)
-        );
-        for key in ["url", "interval", "lazy", "tolerance"] {
-            assert!(!group.contains_key(key), "automatic field {key} should be removed");
+        let (runtime, _, _) = super::generate_runtime_config(profile, Default::default()).await;
+        let groups = runtime["proxy-groups"].as_sequence().expect("groups");
+        assert_eq!(groups.len(), 3);
+        for group in groups {
+            assert_eq!(group["type"], "select");
         }
+        assert_eq!(groups[0]["url"], "https://example.com/custom");
+        assert_eq!(groups[0]["proxies"].as_sequence().expect("members").len(), 2);
+        assert!(groups[0].get("tolerance").is_none());
+        assert!(groups[0].get("interval").is_none());
+        assert_eq!(groups[1]["interval"], 60);
+        assert!(groups[2].get("interval").is_none());
     }
 
     #[test]

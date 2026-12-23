@@ -15,6 +15,7 @@ type QueryOptions<T> = {
   queryKey: QueryKey
   queryFn: () => Promise<T> | T
   enabled?: boolean
+  isPaused?: () => boolean
   initialData?: T | (() => T | undefined)
   placeholderData?: T | (() => T | undefined)
   staleTime?: number
@@ -150,6 +151,7 @@ export function useQuery<T>(options: QueryOptions<T>): QueryResult<T> {
   }
 
   const swr = useSWR<T>(enabled ? queryKey : null, queryFn, {
+    ...(options.isPaused && { isPaused: options.isPaused }),
     dedupingInterval: staleTime,
     errorRetryCount: retry === false ? 0 : retry,
     errorRetryInterval:

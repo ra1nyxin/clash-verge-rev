@@ -462,6 +462,7 @@ FunctionEnd
 {{/each}}
 
 Function .onInit
+  Call RecordVergeService
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -629,32 +630,6 @@ FunctionEnd
     !else
       nsis_tauri_utils::KillProcess "clash-meta.exe"
     !endif
-  ${EndIf}
-!macroend
-
-!macro StartVergeService
-  ; Check if the service exists
-  SimpleSC::ExistsService "clash_verge_service"
-  Pop $0  ; 0: service exists; other: service not exists
-  ; Service exists
-  ${If} $0 == 0
-    Push $0
-    ; Check if the service is running
-    SimpleSC::ServiceIsRunning "clash_verge_service"
-    Pop $0 ; returns an errorcode (<>0) otherwise success (0)
-    Pop $1 ; returns 1 (service is running) - returns 0 (service is not running)
-    ${If} $0 == 0
-      Push $0
-      ${If} $1 == 0
-        DetailPrint "Restart ${PRODUCTNAME} Service..."
-        SimpleSC::StartService "clash_verge_service" "" 30
-      ${EndIf}
-    ${ElseIf} $0 != 0
-      Push $0
-      SimpleSC::GetErrorMessage
-      Pop $0
-      MessageBox MB_OK|MB_ICONSTOP "Check Service Status Error ($0)"
-    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -894,6 +869,26 @@ Section WebView2
 SectionEnd
 
 Section Install
+  ; Wait for a controlled shutdown after the user accepts UAC. Never force
+  ; termination if the app could not safely stop its core.
+  ${GetOptions} $CMDLINE "/WAITFORVERGE" $R0
+  ${IfNot} ${Errors}
+    StrCpy $R1 120
+    wait_for_verge:
+      nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
+      Pop $R0
+      ${If} $R0 == 0
+        Sleep 250
+        IntOp $R1 $R1 - 1
+        IntCmp $R1 0 wait_for_verge_timeout wait_for_verge_timeout wait_for_verge
+        wait_for_verge_timeout:
+          MessageBox MB_ICONSTOP|MB_OK "Clash Verge is still running. Installation cancelled."
+          SetErrorLevel 2
+          Quit
+      ${EndIf}
+  ${EndIf}
+  ClearErrors
+
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
@@ -961,8 +956,6 @@ Section Install
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
   {{/each}}
-
-  !insertmacro StartVergeService
 
   ; Create file associations
   {{#each file_associations as |association| ~}}
@@ -1032,6 +1025,13 @@ Section Install
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
     Call CreateOrUpdateDesktopShortcut
+  ${EndIf}
+
+  ; Keep the application and uninstaller available for repair even if the service fails.
+  Call ReinstallVergeService
+  ${If} $ServiceExisted == 1
+  ${AndIf} $ServiceResult != 0
+    Abort
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL

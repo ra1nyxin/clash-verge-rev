@@ -1,8 +1,9 @@
 import { LanRounded, SettingsRounded } from '@mui/icons-material'
 import { MenuItem, Select, TextField, Typography } from '@mui/material'
 import { invoke } from '@tauri-apps/api/core'
+import { ask } from '@tauri-apps/plugin-dialog'
 import { useLockFn } from 'ahooks'
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { updateGeo, type LogLevel } from 'tauri-plugin-mihomo-api'
 
@@ -10,9 +11,9 @@ import { DialogRef, Switch, TooltipIcon } from '@/components/base'
 import { useClash } from '@/hooks/use-clash'
 import { useClashLog } from '@/hooks/use-clash-log'
 import { useDisplayedMixedPort } from '@/hooks/use-displayed-mixed-port'
-import { useVerge } from '@/hooks/use-verge'
 import { invoke_uwp_tool } from '@/services/cmds'
 import { showNotice } from '@/services/notice-service'
+import { useQuery } from '@/services/query-client'
 import getSystem from '@/utils/get-system'
 
 import { ClashCoreViewer } from './mods/clash-core-viewer'
@@ -36,7 +37,6 @@ const SettingClash = ({ onError }: Props) => {
   const { t } = useTranslation()
 
   const { clash, version, mutateClash, patchClash } = useClash()
-  const { verge, patchVerge } = useVerge()
   const displayedMixedPort = useDisplayedMixedPort()
   const [, setClashLog] = useClashLog()
 
@@ -47,9 +47,20 @@ const SettingClash = ({ onError }: Props) => {
     'unified-delay': unifiedDelay,
   } = clash ?? {}
 
-  // 独立跟踪DNS设置开关状态
-  const [dnsSettingsEnabled, setDnsSettingsEnabled] = useState(() => {
-    return verge?.enable_dns_settings ?? false
+  const {
+    data: dnsOverride,
+    refetch: refetchDns,
+    isFetching,
+  } = useQuery({
+    queryKey: ['getDnsOverride'],
+    queryFn: () =>
+      invoke<{
+        uid: string
+        enabled: boolean
+        pinned: boolean
+        source: string | null
+      } | null>('get_dns_override'),
+    revalidateOnMount: true,
   })
 
   const webRef = useRef<DialogRef>(null)
@@ -74,20 +85,29 @@ const SettingClash = ({ onError }: Props) => {
     }
   }
 
-  // 实现DNS设置开关处理函数
   const handleDnsToggle = useLockFn(async (enable: boolean) => {
+    if (!dnsOverride) return
     try {
-      setDnsSettingsEnabled(enable)
-      await patchVerge({ enable_dns_settings: enable })
-      await invoke('apply_dns_config', { apply: enable })
-      setTimeout(() => {
-        mutateClash()
-      }, 500)
-    } catch (err: any) {
-      setDnsSettingsEnabled(!enable)
+      if (enable && dnsOverride.source) {
+        const confirmed = await ask(
+          t('settings.sections.clash.confirmDnsOverride'),
+          {
+            title: t('settings.sections.clash.form.fields.dnsOverwrite'),
+            kind: 'warning',
+          },
+        )
+        if (!confirmed) return
+      }
+      await invoke('set_dns_override', {
+        uid: dnsOverride.uid,
+        enabled: enable,
+        confirmation: enable ? dnsOverride.source : null,
+      })
+      await mutateClash()
+    } catch (err) {
       showNotice.error(err)
-      await patchVerge({ enable_dns_settings: !enable }).catch(() => {})
-      throw err
+    } finally {
+      await refetchDns()
     }
   })
 
@@ -128,6 +148,9 @@ const SettingClash = ({ onError }: Props) => {
 
       <SettingItem
         label={t('settings.sections.clash.form.fields.dnsOverwrite')}
+        secondary={
+          dnsOverride?.pinned ? t('settings.dnsPrivacy.pinned') : undefined
+        }
         extra={
           <TooltipIcon
             icon={SettingsRounded}
@@ -137,7 +160,8 @@ const SettingClash = ({ onError }: Props) => {
       >
         <Switch
           edge="end"
-          checked={dnsSettingsEnabled}
+          disabled={!dnsOverride || isFetching}
+          checked={dnsOverride?.enabled ?? false}
           onChange={(_, checked) => handleDnsToggle(checked)}
         />
       </SettingItem>

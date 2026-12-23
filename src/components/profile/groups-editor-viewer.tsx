@@ -170,7 +170,6 @@ export const GroupsEditorViewer = (props: Props) => {
     defaultValues: {
       type: 'select',
       name: '',
-      interval: 300,
       timeout: 5000,
       'max-failed-times': 5,
       lazy: true,
@@ -757,38 +756,6 @@ export const GroupsEditorViewer = (props: Props) => {
                         sx={{ width: 'calc(100% - 150px)' }}
                         onChange={(e) => {
                           field.onChange(parseInt(e.target.value))
-                        }}
-                      />
-                    </Item>
-                  )}
-                />
-                <Controller
-                  name="interval"
-                  control={control}
-                  render={({ field }) => (
-                    <Item>
-                      <ListItemText
-                        primary={t(
-                          'profiles.modals.groupsEditor.fields.interval',
-                        )}
-                      />
-                      <TextField
-                        autoComplete="new-password"
-                        placeholder="300"
-                        type="number"
-                        size="small"
-                        sx={{ width: 'calc(100% - 150px)' }}
-                        onChange={(e) => {
-                          field.onChange(parseInt(e.target.value))
-                        }}
-                        slotProps={{
-                          input: {
-                            endAdornment: (
-                              <InputAdornment position="end">
-                                {t('shared.units.seconds')}
-                              </InputAdornment>
-                            ),
-                          },
                         }}
                       />
                     </Item>

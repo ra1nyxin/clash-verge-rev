@@ -27,8 +27,28 @@ pub(super) fn normalize_profile_home_url(raw: &str) -> Option<String> {
     Some(url.to_string().into())
 }
 
+#[derive(Debug)]
+pub(crate) struct InvalidSubscription;
+
+impl std::fmt::Display for InvalidSubscription {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid remote profile: expected a list of proxies or a mapping of proxy providers")
+    }
+}
+
+impl std::error::Error for InvalidSubscription {}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadFailure {
+    Unavailable,
+    TooLarge,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct PrfItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_failure: Option<DownloadFailure>,
     pub uid: Option<String>,
 
     /// enum value: remote | local | script | merge
@@ -211,6 +231,7 @@ impl PrfItem {
             groups = groups_item.uid.clone();
         }
         Ok(Self {
+            download_failure: None,
             uid: Some(uid),
             itype: Some("local".into()),
             name: Some(name),
@@ -240,6 +261,44 @@ impl PrfItem {
         desc: Option<&String>,
         option: Option<&PrfOption>,
     ) -> Result<Self> {
+        let mut item = Self::download(url, name, desc, option).await?;
+        let opt = item.option.get_or_insert_default();
+        if opt.merge.is_none() {
+            let merge_item = &mut Self::from_merge(None);
+            profiles::profiles_append_item_safe(merge_item).await?;
+            opt.merge = merge_item.uid.clone();
+        }
+        if opt.script.is_none() {
+            let script_item = &mut Self::from_script(None);
+            profiles::profiles_append_item_safe(script_item).await?;
+            opt.script = script_item.uid.clone();
+        }
+        if opt.rules.is_none() {
+            let rules_item = &mut Self::from_rules();
+            profiles::profiles_append_item_safe(rules_item).await?;
+            opt.rules = rules_item.uid.clone();
+        }
+        if opt.proxies.is_none() {
+            let proxies_item = &mut Self::from_proxies();
+            profiles::profiles_append_item_safe(proxies_item).await?;
+            opt.proxies = proxies_item.uid.clone();
+        }
+        if opt.groups.is_none() {
+            let groups_item = &mut Self::from_groups();
+            profiles::profiles_append_item_safe(groups_item).await?;
+            opt.groups = groups_item.uid.clone();
+        }
+
+        Ok(item)
+    }
+
+    /// Validate and fetch only. Restore and refresh already own their extensions.
+    pub(crate) async fn download(
+        url: &str,
+        name: Option<&String>,
+        desc: Option<&String>,
+        option: Option<&PrfOption>,
+    ) -> Result<Self> {
         let with_proxy = option.is_some_and(|o| o.with_proxy.unwrap_or(false));
         let self_proxy = option.is_some_and(|o| o.self_proxy.unwrap_or(false));
         let accept_invalid_certs = option.is_some_and(|o| o.danger_accept_invalid_certs.unwrap_or(false));
@@ -247,12 +306,6 @@ impl PrfItem {
         let user_agent = option.and_then(|o| o.user_agent.clone());
         let update_interval = option.and_then(|o| o.update_interval);
         let timeout = option.and_then(|o| o.timeout_seconds).unwrap_or(20);
-        let mut merge = option.and_then(|o| o.merge.clone());
-        let mut script = option.and_then(|o| o.script.clone());
-        let mut rules = option.and_then(|o| o.rules.clone());
-        let mut proxies = option.and_then(|o| o.proxies.clone());
-        let mut groups = option.and_then(|o| o.groups.clone());
-
         let proxy_type = if self_proxy {
             ProxyType::Localhost
         } else if with_proxy {
@@ -264,16 +317,17 @@ impl PrfItem {
         let url = fix_dirty_url(url)?;
 
         let resp = match NetworkManager::new()
-            .get(
+            .get_subscription(
                 url.as_str(),
                 proxy_type,
                 Some(timeout),
-                user_agent.clone(),
+                user_agent,
                 accept_invalid_certs,
             )
             .await
         {
             Ok(r) => r,
+            Err(e) if e.is::<crate::utils::network::SubscriptionTooLarge>() => return Err(e),
             Err(e) => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 return Err(e).context("failed to fetch remote profile");
@@ -336,7 +390,7 @@ impl PrfItem {
             Some(val) => Some(val),
             None => match header.get("profile-update-interval") {
                 Some(value) => match value.to_str().unwrap_or("").parse::<u64>() {
-                    Ok(val) => Some(val * 60), // hour -> min
+                    Ok(val) => val.checked_mul(60), // hour -> min
                     Err(_) => None,
                 },
                 None => None,
@@ -357,39 +411,24 @@ impl PrfItem {
 
         let data = data.trim_start_matches('\u{feff}');
 
-        let yaml = serde_yaml_ng::from_str::<Mapping>(data).context("the remote profile data is invalid yaml")?;
-
-        if !yaml.contains_key("proxies") && !yaml.contains_key("proxy-providers") {
-            bail!("profile does not contain `proxies` or `proxy-providers`");
-        }
-
-        if merge.is_none() {
-            let merge_item = &mut Self::from_merge(None);
-            profiles::profiles_append_item_safe(merge_item).await?;
-            merge = merge_item.uid.clone();
-        }
-        if script.is_none() {
-            let script_item = &mut Self::from_script(None);
-            profiles::profiles_append_item_safe(script_item).await?;
-            script = script_item.uid.clone();
-        }
-        if rules.is_none() {
-            let rules_item = &mut Self::from_rules();
-            profiles::profiles_append_item_safe(rules_item).await?;
-            rules = rules_item.uid.clone();
-        }
-        if proxies.is_none() {
-            let proxies_item = &mut Self::from_proxies();
-            profiles::profiles_append_item_safe(proxies_item).await?;
-            proxies = proxies_item.uid.clone();
-        }
-        if groups.is_none() {
-            let groups_item = &mut Self::from_groups();
-            profiles::profiles_append_item_safe(groups_item).await?;
-            groups = groups_item.uid.clone();
+        let yaml = serde_yaml_ng::from_str::<Mapping>(data).map_err(|_| InvalidSubscription)?;
+        let proxies = yaml.get("proxies");
+        let providers = yaml.get("proxy-providers");
+        if (proxies.is_none() && providers.is_none())
+            || proxies.is_some_and(|v| {
+                !v.as_sequence()
+                    .is_some_and(|items| items.iter().all(|p| p.is_mapping()))
+            })
+            || providers.is_some_and(|v| {
+                !v.as_mapping()
+                    .is_some_and(|items| items.values().all(|p| p.is_mapping()))
+            })
+        {
+            return Err(InvalidSubscription.into());
         }
 
         Ok(Self {
+            download_failure: None,
             uid: Some(uid),
             itype: Some("remote".into()),
             name: Some(name),
@@ -400,13 +439,8 @@ impl PrfItem {
             extra,
             option: Some(PrfOption {
                 update_interval,
-                merge,
-                script,
-                rules,
-                proxies,
-                groups,
                 allow_auto_update,
-                ..PrfOption::default()
+                ..option.cloned().unwrap_or_default()
             }),
             home,
             updated: Some(chrono::Local::now().timestamp() as usize),

@@ -37,7 +37,13 @@ struct ScriptWorkerResponse {
 }
 
 pub async fn use_script(script: String, config: Mapping, name: String) -> Result<(Mapping, Vec<(String, String)>)> {
-    let handle = tokio::task::spawn_blocking(move || run_script_worker(script, config, name));
+    let handle = tokio::task::spawn_blocking(move || {
+        if cfg!(test) {
+            use_script_sync(script, &config, &name)
+        } else {
+            run_script_worker(script, config, name)
+        }
+    });
     handle.await.context("script worker task panicked")?
 }
 

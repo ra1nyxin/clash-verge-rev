@@ -85,6 +85,7 @@ async fn import_subscription(url: &str, name: Option<&String>) {
         profiles.latest_arc().current.is_some()
     };
 
+    let guard = profiles::PROFILE_WRITE_LOCK.lock().await;
     let Some(mut item) = fetch_profile_item(url, name).await else {
         return;
     };
@@ -107,6 +108,8 @@ async fn import_subscription(url: &str, name: Option<&String>) {
         "", // 空 msg 传入，我们不希望导致 后端-前端-后端 死循环，这里只做提醒。
     );
 
+    drop(guard);
+    crate::feat::subscription_sync::changed();
     post_import_updates(&uid, had_current_profile).await;
 }
 

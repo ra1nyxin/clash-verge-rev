@@ -42,7 +42,38 @@ enum ConfigApplication {
     Fail(String),
 }
 
-pub(crate) struct ConfigUpdateGuard<'a>(&'a CoreManager);
+#[derive(Default)]
+struct ReloadProgress {
+    file: bool,
+    live: bool,
+}
+pub(crate) struct ConfigUpdateGuard<'a>(&'a CoreManager, ReloadProgress);
+
+impl ConfigUpdateGuard<'_> {
+    pub(crate) fn file_touched(&self) -> bool {
+        self.1.file
+    }
+    pub(crate) fn live_touched(&self) -> bool {
+        self.1.live
+    }
+
+    pub(crate) async fn reload(&mut self, preflight: impl FnOnce(&IRuntime, &IRuntime) -> Result<()>) -> Result<()> {
+        let runtime = Config::runtime().await;
+        let transaction = DraftTransaction::begin(vec![&runtime])?;
+        Config::generate().await?;
+        preflight(&runtime.data_arc(), &runtime.latest_arc())?;
+        let outcome = self.0.validate_and_apply(transaction, &mut self.1).await?;
+        if outcome.is_valid() {
+            Ok(())
+        } else {
+            Err(anyhow!("{outcome}"))
+        }
+    }
+
+    pub(crate) async fn restore_runtime(&self, path: PathBuf) -> Result<()> {
+        self.0.apply_config(path, &mut false).await
+    }
+}
 
 impl Drop for ConfigUpdateGuard<'_> {
     fn drop(&mut self) {
@@ -146,6 +177,18 @@ impl CoreManager {
         Ok(())
     }
 
+    /// Hold the core update slot through both file publication and any rollback.
+    pub(crate) fn begin_config_batch(&self) -> Option<ConfigUpdateGuard<'_>> {
+        if handle::Handle::global().is_exiting() || !self.try_start_config_update() {
+            return None;
+        }
+        Some(ConfigUpdateGuard(self, ReloadProgress::default()))
+    }
+
+    pub(crate) fn active_generation(&self) -> Option<u64> {
+        self.current_core_readiness_generation()
+    }
+
     pub async fn update_config_forced(&self) -> Result<ValidationOutcome> {
         self.update_config_with_force(true).await
     }
@@ -192,7 +235,7 @@ impl CoreManager {
         if !self.try_start_config_update() {
             return Ok(Err(ValidationOutcome::Busy));
         }
-        let guard = ConfigUpdateGuard(self);
+        let guard = ConfigUpdateGuard(self, ReloadProgress::default());
         self.set_last_update(Instant::now());
         crate::config::profiles::supersede_selected_activation();
 
@@ -265,7 +308,8 @@ impl CoreManager {
             return Ok(ValidationOutcome::invalid_from_message(message));
         }
 
-        self.validate_and_apply(transaction).await
+        self.validate_and_apply(transaction, &mut ReloadProgress::default())
+            .await
     }
 
     pub(crate) async fn update_runtime_config<F>(&self, f: F) -> Result<ValidationOutcome>
@@ -283,39 +327,46 @@ impl CoreManager {
         let runtime = Config::runtime().await;
         let transaction = DraftTransaction::begin(vec![&runtime])?;
         runtime.edit_draft(f);
-        self.validate_and_apply(transaction).await
+        self.validate_and_apply(transaction, &mut ReloadProgress::default())
+            .await
     }
 
     /// Validates and applies the caller's transaction, committing only on success.
-    async fn validate_and_apply(&self, transaction: DraftTransaction<'_>) -> Result<ValidationOutcome> {
+    async fn validate_and_apply(
+        &self,
+        transaction: DraftTransaction<'_>,
+        progress: &mut ReloadProgress,
+    ) -> Result<ValidationOutcome> {
         let outcome = CoreConfigValidator::global().validate_config_outcome().await?;
         if !outcome.is_valid() {
             return Ok(outcome);
         }
 
+        progress.file = true;
         let run_path = Config::generate_file(ConfigType::Run).await?;
-        self.apply_config(run_path).await?;
+        self.apply_config(run_path, &mut progress.live).await?;
         transaction.commit();
         Ok(ValidationOutcome::Valid)
     }
 
     /// Applies a generated configuration through the active core owner.
-    async fn apply_config(&self, path: PathBuf) -> Result<()> {
+    async fn apply_config(&self, path: PathBuf, live: &mut bool) -> Result<()> {
         if matches!(*self.get_running_mode(), RunningMode::Service) {
             let _lifecycle = self.lifecycle_lock.lock().await;
             if !matches!(*self.get_running_mode(), RunningMode::Service) {
                 return Err(anyhow!("core mode changed while applying service configuration"));
             }
-            return self.apply_config_by_service(&path).await;
+            return self.apply_config_by_service(&path, live).await;
         }
 
         let path = dirs::path_to_str(&path)?;
+        *live = true;
         self.reload_or_restart(path).await
     }
 
     /// Applies through the service, replacing the core when in-place staging is unavailable.
     /// Caller must hold `lifecycle_lock`.
-    async fn apply_config_by_service(&self, path: &std::path::Path) -> Result<()> {
+    async fn apply_config_by_service(&self, path: &std::path::Path, live: &mut bool) -> Result<()> {
         match plan_config_application(&self.attempt_staging(path).await) {
             ConfigApplication::Fail(message) => {
                 // Replacement would hand the service the same rejected bundle.
@@ -326,18 +377,23 @@ impl CoreManager {
                 );
                 return Err(anyhow!("{message}"));
             }
-            ConfigApplication::ReloadFrom(staged) => match self.reload_config(&staged).await {
-                Ok(()) => {
-                    logging!(info, Type::Core, "Configuration staged and applied by service");
-                    return Ok(());
+            ConfigApplication::ReloadFrom(staged) => {
+                *live = true;
+                match self.reload_config(&staged).await {
+                    Ok(()) => {
+                        logging!(info, Type::Core, "Configuration staged and applied by service");
+                        return Ok(());
+                    }
+                    Err(err) => logging!(
+                        warn,
+                        Type::Core,
+                        "Failed to reload the staged service runtime, replacing the core instead: {err}"
+                    ),
                 }
-                Err(err) => logging!(
-                    warn,
-                    Type::Core,
-                    "Failed to reload the staged service runtime, replacing the core instead: {err}"
-                ),
-            },
-            ConfigApplication::ReplaceCore => {}
+            }
+            ConfigApplication::ReplaceCore => {
+                *live = true;
+            }
         }
 
         self.replace_service_core_with_config(path).await?;

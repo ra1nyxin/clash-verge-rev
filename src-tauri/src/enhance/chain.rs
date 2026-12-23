@@ -60,7 +60,9 @@ impl AsyncChainItemFrom for Option<ChainItem> {
                 })
             }
             "proxies" => {
-                let seq_map = help::read_yaml::<SeqMap>(&path).await.ok()?;
+                let yaml = fs::read_to_string(&path).await.ok()?;
+                let (text, _) = help::short_id_tolerant(&yaml, &path).ok()?;
+                let seq_map = serde_yaml_ng::from_str::<SeqMap>(&text).ok()?;
                 Some(ChainItem {
                     uid,
                     data: ChainType::Proxies(seq_map),

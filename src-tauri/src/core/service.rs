@@ -27,7 +27,6 @@ use compact_str::CompactString;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use std::{
-    borrow::Cow,
     env::current_exe,
     future::Future,
     path::{Path, PathBuf},
@@ -467,15 +466,9 @@ fn escape_osascript_double_quoted_string(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn macos_install_shell(install_path: &Path, gid: u32) -> String {
-    let install_quoted = shell_single_quote(&install_path.to_string_lossy());
-    format!("cd /; CLASH_VERGE_SERVICE_GID={gid} {install_quoted}")
 }
 
 fn packaged_service_tool_path(file_name: &str, packaged_path: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
@@ -526,54 +519,6 @@ fn uninstall_service() -> Result<()> {
             "failed to uninstall service with status {}",
             status.code().unwrap_or(-1)
         );
-    }
-
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn install_service() -> Result<()> {
-    use std::process::Output;
-    logging!(info, Type::Service, "install service");
-
-    use deelevate::{PrivilegeLevel, Token};
-    use runas::Command as RunasCommand;
-    use std::os::windows::process::CommandExt as _;
-
-    let install_path = packaged_service_tool_path("clash-verge-service-install.exe", || {
-        Ok(dirs::service_path()?.with_file_name("clash-verge-service-install.exe"))
-    })?;
-
-    if !install_path.exists() {
-        bail!(format!("installer not found: {install_path:?}"));
-    }
-
-    let token = Token::with_current_process()?;
-    let level = token.privilege_level()?;
-    let output = match level {
-        PrivilegeLevel::NotPrivileged => {
-            let status = RunasCommand::new(&install_path).show(false).status()?;
-            Output {
-                status,
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            }
-        }
-        _ => {
-            // StdCommand returns Output directly
-            StdCommand::new(&install_path).creation_flags(0x08000000).output()?
-        }
-    };
-
-    if let Some((code, err)) = check_output_error(&output) {
-        logging!(
-            error,
-            Type::Service,
-            "failed to install service code: {}, details: {}",
-            code,
-            err
-        );
-        bail!("failed to install service code: {}, details: {}", code, err);
     }
 
     Ok(())
@@ -631,55 +576,6 @@ fn uninstall_service() -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn install_service() -> Result<()> {
-    logging!(info, Type::Service, "install service");
-
-    let install_path = packaged_service_tool_path("clash-verge-service-install", || {
-        Ok(tauri::utils::platform::current_exe()?.with_file_name("clash-verge-service-install"))
-    })?;
-
-    if !install_path.exists() {
-        bail!(format!("installer not found: {install_path:?}"));
-    }
-
-    let elevator = crate::utils::help::linux_elevator();
-    let output = if linux_running_as_root() {
-        StdCommand::new(&install_path).output()?
-    } else {
-        let result = StdCommand::new(&elevator)
-            .arg("--disable-internal-agent")
-            .arg(&install_path)
-            .output()?;
-
-        // 如果 pkexec 执行失败，回退到 sudo
-        if !result.status.success() && elevator.contains("pkexec") {
-            logging!(
-                warn,
-                Type::Service,
-                "pkexec failed with code {}, falling back to sudo",
-                result.status.code().unwrap_or(-1)
-            );
-            StdCommand::new("sudo").arg(&install_path).output()?
-        } else {
-            result
-        }
-    };
-
-    if let Some((code, err)) = check_output_error(&output) {
-        logging!(
-            error,
-            Type::Service,
-            "failed to install service code: {}, details: {}",
-            code,
-            err
-        );
-        bail!("failed to install service code: {}, details: {}", code, err);
-    }
-
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
 fn linux_running_as_root() -> bool {
     use crate::core::handle;
     use tauri_plugin_clash_verge_sysinfo::is_current_app_handle_admin;
@@ -725,59 +621,46 @@ fn uninstall_service() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 fn install_service() -> Result<()> {
-    logging!(info, Type::Service, "install service");
-
-    let binary_path = packaged_service_tool_path("clash-verge-service", dirs::service_path)?;
-    let install_path = packaged_service_tool_path("clash-verge-service-install", || {
-        Ok(dirs::service_path()?.with_file_name("clash-verge-service-install"))
-    })?;
-
-    if !install_path.exists() {
-        bail!(format!("installer not found: {install_path:?}"));
-    }
-
-    macos_service_tool_path(&binary_path)?;
-    let install_path = macos_service_tool_path(&install_path)?;
-
-    // clash_verge_i18n::sync_locale(Config::verge().await.latest_arc().language.as_deref());
-
-    let gid = tauri_plugin_clash_verge_sysinfo::current_gid();
-    let prompt = clash_verge_i18n::t!("service.adminInstallPrompt");
-    let shell = macos_install_shell(&install_path, gid);
-    let shell = escape_osascript_double_quoted_string(&shell);
-    let command = format!(r#"do shell script "{shell}" with administrator privileges with prompt "{prompt}""#);
-
-    let output = StdCommand::new("osascript").args(vec!["-e", &command]).output()?;
-    if let Some((code, err)) = check_output_error(&output) {
-        logging!(
-            error,
-            Type::Service,
-            "failed to install service code: {}, details: {}",
-            code,
-            err
-        );
-        bail!("failed to install service code: {}, details: {}", code, err);
-    }
-
-    Ok(())
+    let path = current_exe()?.with_file_name(format!("verge-mihomo{}", std::env::consts::EXE_SUFFIX));
+    invoke_service_install(&path, false)
 }
 
-fn check_output_error(output: &std::process::Output) -> Option<(i32, Cow<'_, str>)> {
-    if output.status.success() {
-        return None;
+/// The installer copies the selected core into private staging before requesting
+/// elevation, then validates the digest and publishes the protected copy.
+fn invoke_service_install(core: &Path, core_only: bool) -> Result<()> {
+    let name = format!("verge-mihomo{}", std::env::consts::EXE_SUFFIX);
+    if core.file_name() != Some(std::ffi::OsStr::new(&name)) || !core.symlink_metadata()?.is_file() {
+        bail!("Reinstall Clash Verge to restore the bundled Stable core");
     }
-    let code = output.status.code().unwrap_or(-1);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !stderr.is_empty() {
-        return Some((code, stderr));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !stdout.is_empty() {
-        return Some((code, stdout));
-    }
-    Some((code, Cow::Borrowed("Unknown error")))
+    let tool = format!("clash-verge-service-install{}", std::env::consts::EXE_SUFFIX);
+    let installer = packaged_service_tool_path(&tool, || {
+        #[cfg(target_os = "linux")]
+        let service = tauri::utils::platform::current_exe()?;
+        #[cfg(not(target_os = "linux"))]
+        let service = dirs::service_path()?;
+        Ok(service.with_file_name(&tool))
+    })?;
+    #[cfg(unix)]
+    let gid = Some(tauri_plugin_clash_verge_sysinfo::current_gid());
+    #[cfg(windows)]
+    let gid = None;
+    clash_verge_service_ipc::management::install(
+        &installer,
+        &[clash_verge_service_ipc::management::CoreSource {
+            name,
+            path: core.to_owned(),
+        }],
+        core_only,
+        gid,
+        &clash_verge_i18n::t!("service.adminInstallPrompt"),
+    )
+    .context("Service installation failed or authorization was cancelled")
+}
+
+pub(crate) async fn stage_approved_core(core: &Path) -> Result<()> {
+    let path = core.to_owned();
+    tokio::task::spawn_blocking(move || invoke_service_install(&path, true)).await?
 }
 
 fn reinstall_service() -> Result<()> {
@@ -942,7 +825,12 @@ pub(super) async fn get_clash_logs_by_service() -> Result<Vec<CompactString>> {
     }
 
     logging!(info, Type::Service, "成功获取服务模式下的 Clash 日志");
-    Ok(response.data.unwrap_or_default())
+    Ok(response
+        .data
+        .unwrap_or_default()
+        .into_iter()
+        .map(CompactString::from)
+        .collect())
 }
 
 pub(crate) async fn get_clash_log_snapshot_by_service() -> Result<String> {
@@ -1449,8 +1337,8 @@ pub static SERVICE_MANAGER: ServiceManager = ServiceManager;
 mod tests {
     use super::{
         ServiceHealth, ServiceStatus, capture_generation_before, claim_owner_recovery_generation,
-        generate_service_session_token, macos_install_shell, mark_service_unavailable_after_owner_loss,
-        owner_recovery_policy, service_core_path_for, session_matches_status,
+        generate_service_session_token, mark_service_unavailable_after_owner_loss, owner_recovery_policy,
+        service_core_path_for, session_matches_status,
     };
     #[cfg(unix)]
     use super::{service_core_path_for_with_publisher, service_tool_path_for};
@@ -1585,17 +1473,6 @@ mod tests {
         assert_eq!(std::fs::read(&selected)?, b"development installer");
         assert_ne!(std::fs::metadata(&selected)?.permissions().mode() & 0o111, 0);
         Ok(())
-    }
-
-    #[test]
-    fn macos_install_shell_starts_from_root_without_nested_sudo() {
-        let shell = macos_install_shell(Path::new("/safe/service-tools/clash-verge-service-install"), 20);
-
-        assert_eq!(
-            shell,
-            "cd /; CLASH_VERGE_SERVICE_GID=20 '/safe/service-tools/clash-verge-service-install'"
-        );
-        assert!(!shell.contains("sudo"));
     }
 
     #[cfg(unix)]

@@ -7,6 +7,7 @@ export interface TranslationResources {
       components: {
         actions: {
           active: string
+          all: string
           closeConnection: string
           closed: string
         }
@@ -35,6 +36,42 @@ export interface TranslationResources {
       }
       page: {
         title: string
+      }
+      ruleDialog: {
+        addAndApply: string
+        allSubdomains: string
+        applyFailed: string
+        connectionHost: string
+        destination: string
+        destinationHint: string
+        destinationIp: string
+        domain: string
+        domainScope: string
+        editDestination: string
+        entry: string
+        exactDomain: string
+        fullPath: string
+        invalidDomain: string
+        invalidIp: string
+        matchBy: string
+        matchingDomain: string
+        modifyTitle: string
+        newConnections: string
+        noMetadata: string
+        noProfile: string
+        policyUnavailable: string
+        processNameHint: string
+        processPathHint: string
+        profileChanged: string
+        rootDomain: string
+        ruleModeHint: string
+        saveAndApply: string
+        saved: string
+        sourceHint: string
+        sourceIp: string
+        title: string
+        unavailable: string
+        unsupportedValue: string
       }
     }
     home: {
@@ -290,7 +327,6 @@ export interface TranslationResources {
             includeAllProviders: string
             includeAllProxies: string
             interfaceName: string
-            interval: string
             maxFailedTimes: string
             name: string
             provider: string
@@ -391,6 +427,7 @@ export interface TranslationResources {
           errors: {
             createFailed: string
             deleteFailed: string
+            downloadFailed: string
             enhanceFailed: string
             importFailed: string
             invalidUrl: string
@@ -399,6 +436,7 @@ export interface TranslationResources {
             readFailed: string
             reorderFailed: string
             switchFailed: string
+            tooLarge: string
             updateFailed: string
           }
           notices: {
@@ -750,6 +788,125 @@ export interface TranslationResources {
           }
         }
       }
+      dnsPrivacy: {
+        advanced: string
+        after: string
+        again: string
+        alibaba: string
+        apply: string
+        applying: string
+        automatic: string
+        autoRedirect: string
+        autoRoute: string
+        before: string
+        bootstrap: string
+        bootstrapServers: string
+        busy: string
+        cancel: string
+        candidate: string
+        certificate: string
+        changeCount: string
+        check: string
+        checkFailed: string
+        checking: string
+        cloudflare: string
+        compare: string
+        confirmation: string
+        current: string
+        currentKept: string
+        currentRisk: string
+        custom: string
+        directServers: string
+        disable: string
+        disabled: string
+        dnsEnabled: string
+        done: string
+        ecs: string
+        empty: string
+        enable: string
+        encryption: string
+        encryptionHint: string
+        encryptionUnknown: string
+        excluded: string
+        exclusions: string
+        failed: string
+        fallback: string
+        field: string
+        filter: string
+        google: string
+        incomplete: string
+        inherits: string
+        intercept: string
+        interceptionUnknown: string
+        invalid: string
+        keep: string
+        keepHint: string
+        listen: string
+        listenConflict: string
+        listenUnverified: string
+        loaded: string
+        mode: string
+        na: string
+        native: string
+        network: string
+        notice: string
+        off: string
+        ok: string
+        on: string
+        original: string
+        pending: string
+        pinned: string
+        plaintext: string
+        policy: string
+        policyServers: string
+        presetSkipped: string
+        primary: string
+        profiles: string
+        proxyLoop: string
+        proxyPolicy: string
+        proxyServers: string
+        redirectOff: string
+        reset: string
+        restore: string
+        restored: string
+        restoreFailed: string
+        risk: string
+        route: string
+        runtime: string
+        safe: string
+        saved: string
+        savedOne: string
+        scope: string
+        settingsSaved: string
+        shared: string
+        sharedConfig: string
+        skip: string
+        smart: string
+        special: string
+        stale: string
+        strictOff: string
+        strictRoute: string
+        takeover: string
+        takeoverHint: string
+        targeted: string
+        tcp: string
+        technical: string
+        tencent: string
+        test: string
+        testing: string
+        timeout: string
+        title: string
+        tun: string
+        tunApplied: string
+        unchanged: string
+        unknown: string
+        unset: string
+        unsupported: string
+        unverified: string
+        value: string
+        warning: string
+        warningHint: string
+      }
       feedback: {
         errors: {
           clash: {
@@ -807,18 +964,6 @@ export interface TranslationResources {
             selectTarget: string
             viewHistory: string
           }
-          auto: {
-            changeHelper: string
-            changeLabel: string
-            intervalLabel: string
-            options: {
-              days: string
-              hours: string
-            }
-            scheduleHelper: string
-            scheduleLabel: string
-            title: string
-          }
           fields: {
             info: string
             username: string
@@ -857,6 +1002,13 @@ export interface TranslationResources {
             webdavRefreshFailed: string
             webdavRefreshSuccess: string
             webdavUrlRequired: string
+          }
+          scope: {
+            full: string
+            protected: string
+            restoreFull: string
+            restoreSettings: string
+            settings: string
           }
           table: {
             actions: string
@@ -1055,6 +1207,46 @@ export interface TranslationResources {
           }
           title: string
         }
+        subscriptionSync: {
+          backupNote: string
+          choose: string
+          confirm: string
+          conflict: string
+          conflictLabel: string
+          connect: string
+          decrypt: string
+          description: string
+          disconnecting: string
+          getToken: string
+          incomplete: string
+          later: string
+          local: string
+          missing: string
+          offline: string
+          openFailed: string
+          overwrite: string
+          partial: string
+          password: string
+          pull: string
+          pullInfo: string
+          pullTitle: string
+          push: string
+          pushInfo: string
+          pushTitle: string
+          remove: string
+          removeInfo: string
+          scope: string
+          storage: string
+          sync: string
+          synced: string
+          syncing: string
+          title: string
+          token: string
+          tokenHint: string
+          unbound: string
+          verify: string
+          waiting: string
+        }
         sysproxy: {
           actions: {
             editPac: string
@@ -1093,6 +1285,7 @@ export interface TranslationResources {
             autoRoute: string
             device: string
             dnsHijack: string
+            dnsMode: string
             mtu: string
             routeExcludeAddress: string
             stack: string
@@ -1107,6 +1300,7 @@ export interface TranslationResources {
           tooltips: {
             autoRedirect: string
             dnsHijack: string
+            dnsMode: string
           }
         }
         update: {
@@ -1158,6 +1352,8 @@ export interface TranslationResources {
           system: string
         }
         clash: {
+          confirmDnsOverride: string
+          dnsOverrideDisabled: string
           form: {
             fields: {
               allowLan: string

@@ -285,7 +285,7 @@ impl CoreConfigValidator {
             Ok(result) => result,
             Err(err) => {
                 logging!(warn, Type::Validate, "无法确定文件类型: {}, 错误: {}", config_path, err);
-                return Self::validate_config_internal_outcome(config_path).await;
+                return Self::validate_profile_yaml_outcome(config_path).await;
             }
         };
 
@@ -300,6 +300,21 @@ impl CoreConfigValidator {
         }
 
         logging!(info, Type::Validate, "使用Clash内核验证配置文件: {}", config_path);
+        Self::validate_profile_yaml_outcome(config_path).await
+    }
+
+    async fn validate_profile_yaml_outcome(config_path: &str) -> Result<ValidationOutcome> {
+        let path = std::path::Path::new(config_path);
+        if let Ok(yaml) = fs::read_to_string(path).await
+            && let Ok((std::borrow::Cow::Owned(tolerant), _)) = crate::utils::help::short_id_tolerant(&yaml, path)
+        {
+            // Check the same text the runtime will load. Never replace the user's file.
+            let copy = tempfile::Builder::new()
+                .suffix(".yaml")
+                .tempfile_in(dirs::app_home_dir()?)?;
+            fs::write(copy.path(), tolerant).await?;
+            return Self::validate_config_internal_outcome(dirs::path_to_str(copy.path())?).await;
+        }
         Self::validate_config_internal_outcome(config_path).await
     }
 

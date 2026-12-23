@@ -17,7 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-verge-dev = ["clash_verge_logger/color", "clash_verge_service_ipc/development-channel"]
+verge-dev = ["clash_verge_logger/color"]
 dev-sidecar = ["verge-dev"]
 tauri-dev = []
 tokio-trace = ["console-subscriber"]
@@ -31,6 +31,7 @@ identifier = "io.github.clash-verge-rev.clash-verge-rev"
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
+clash-verge-dns-policy = { workspace = true }
 clash-verge-draft = { workspace = true }
 clash-verge-media-unlock = { workspace = true }
 clash-verge-logging = { workspace = true }
@@ -83,8 +84,14 @@ tauri-plugin-window-state = "2.4.1"
 zip = "8.6.0"
 flate2 = "1.1.9"
 reqwest_dav = "0.3.3"
+tempfile = "3.27.0"
+ring = "0.17.14"
+zeroize = "1.9.0"
 aes-gcm = { version = "0.11.0" }
 base64 = "0.23.1"
+minisign-verify = "0.3.2"
+semver = "1"
+serde_with = "3"
 getrandom = "0.4.3"
 futures = "0.3.34"
 gethostname = "1.1.0"
@@ -96,8 +103,9 @@ console-subscriber = { version = "0.5.0", optional = true }
 tauri-plugin-devtools = { version = "2.1.0" }
 tauri-plugin-mihomo = { git = "https://github.com/clash-verge-rev/tauri-plugin-mihomo", branch = "refactor-use-reqwest-ipc" }
 clash_verge_logger = { git = "https://github.com/clash-verge-rev/clash-verge-logger" }
+sha2 = { workspace = true }
 async-trait = "0.1.92"
-clash_verge_service_ipc = { git = "https://github.com/clash-verge-rev/clash-verge-service-ipc.git", tag = "v2.6.5", version = "2.6.5", features = [
+clash_verge_service_ipc = { git = "https://github.com/clash-verge-rev/clash-verge-service-ipc.git", tag = "v2.8.2", version = "2.8.2", default-features = false, features = [
   "client",
 ] }
 arc-swap = "1.9.2"
@@ -116,7 +124,7 @@ deelevate = { workspace = true }
 runas = "=1.2.0"
 winreg = "0.56.0"
 windows-service = "0.8.1"
-windows = { version = "0.62.2", features = ["Win32_Globalization"] }
+windows = { version = "0.62.2", features = ["Win32_Globalization", "Win32_Networking_WinInet"] }
 windows-sys.workspace = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

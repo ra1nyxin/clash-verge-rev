@@ -48,6 +48,17 @@ enum TlsRootMode {
     StaticWebpkiRoots,
 }
 
+#[derive(Debug)]
+pub(crate) struct SubscriptionTooLarge;
+
+impl std::fmt::Display for SubscriptionTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Subscription exceeds the 4 MiB limit")
+    }
+}
+
+impl std::error::Error for SubscriptionTooLarge {}
+
 pub struct NetworkManager;
 
 impl NetworkManager {
@@ -163,7 +174,7 @@ impl NetworkManager {
         user_agent: Option<String>,
         accept_invalid_certs: bool,
         tls_root_mode: TlsRootMode,
-    ) -> Result<HttpResponse> {
+    ) -> Result<reqwest::Response> {
         let mut parsed = Url::parse(url)?;
         let mut extra_headers = HeaderMap::new();
 
@@ -199,23 +210,10 @@ impl NetworkManager {
             request_builder = request_builder.header(key, value);
         }
 
-        let response = match request_builder.send().await {
-            Ok(resp) => resp,
-            Err(e) => {
-                return Err(Self::context_reqwest_error(e, "Request failed"));
-            }
-        };
-
-        let status = response.status();
-        let headers = response.headers().to_owned();
-        let body = match response.text().await {
-            Ok(text) => text.into(),
-            Err(e) => {
-                return Err(Self::context_reqwest_error(e, "Failed to read response body"));
-            }
-        };
-
-        Ok(HttpResponse::new(status, headers, body))
+        request_builder
+            .send()
+            .await
+            .map_err(|e| Self::context_reqwest_error(e, "Request failed"))
     }
 
     async fn create_request_with_tls_mode(
@@ -256,7 +254,7 @@ impl NetworkManager {
         self.build_client(proxy_url, headers, accept_invalid_certs, timeout_secs, tls_root_mode)
     }
 
-    pub async fn get(
+    pub async fn get_subscription(
         &self,
         url: &str,
         proxy_type: ProxyType,
@@ -264,6 +262,28 @@ impl NetworkManager {
         user_agent: Option<String>,
         accept_invalid_certs: bool,
     ) -> Result<HttpResponse> {
+        const LIMIT: usize = 4 * 1024 * 1024;
+        let mut response = self
+            .send_get(url, proxy_type, timeout_secs, user_agent, accept_invalid_certs)
+            .await?;
+        let body = Self::read_bounded_body(&mut response, LIMIT)
+            .await?
+            .ok_or(SubscriptionTooLarge)?;
+        Ok(HttpResponse::new(
+            response.status(),
+            response.headers().to_owned(),
+            std::string::String::from_utf8(body)?.into(),
+        ))
+    }
+
+    async fn send_get(
+        &self,
+        url: &str,
+        proxy_type: ProxyType,
+        timeout_secs: Option<u64>,
+        user_agent: Option<String>,
+        accept_invalid_certs: bool,
+    ) -> Result<reqwest::Response> {
         let platform_result = self
             .get_with_tls_mode(
                 url,
@@ -317,19 +337,29 @@ impl NetworkManager {
             anyhow::bail!("request failed with status {status}");
         }
 
+        Self::read_bounded_body(&mut response, max_bytes)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("response exceeded the {max_bytes} byte limit"))
+    }
+
+    /// Returns None when the decoded body exceeds the limit.
+    pub(crate) async fn read_bounded_body(
+        response: &mut reqwest::Response,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>> {
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
             .map_err(|e| Self::context_reqwest_error(e, "Failed to read response body"))?
         {
-            if body.len() + chunk.len() > max_bytes {
-                anyhow::bail!("response exceeded the {max_bytes} byte limit");
+            if chunk.len() > max_bytes - body.len() {
+                return Ok(None);
             }
             body.extend_from_slice(&chunk);
         }
 
-        Ok(body)
+        Ok(Some(body))
     }
 
     /// Downloads a binary body, mirroring the TLS fallback of [`Self::get`].

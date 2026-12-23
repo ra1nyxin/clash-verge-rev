@@ -9,12 +9,13 @@ import {
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { useLockFn } from 'ahooks'
 import type { ReactNode, Ref } from 'react'
-import { useCallback, useImperativeHandle, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BaseDialog, DialogRef } from '@/components/base'
 import { useVerge } from '@/hooks/use-verge'
 import {
+  backupIncludesProfiles,
   createLocalBackup,
   createWebdavBackup,
   importLocalBackup,
@@ -22,7 +23,6 @@ import {
 import { errorDetail, showNotice } from '@/services/notice-service'
 import { buildWebdavSignature, setWebdavStatus } from '@/services/webdav-status'
 
-import { AutoBackupSettings } from './auto-backup-settings'
 import { BackupHistoryViewer } from './backup-history-viewer'
 import { BackupWebdavDialog } from './backup-webdav-dialog'
 
@@ -40,8 +40,25 @@ export function BackupViewer({ ref }: { ref?: Ref<DialogRef> }) {
   const [webdavDialogOpen, setWebdavDialogOpen] = useState(false)
   const webdavSignature = buildWebdavSignature(verge)
 
+  const [includesProfiles, setIncludesProfiles] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    void backupIncludesProfiles()
+      .then((value) => {
+        if (active) setIncludesProfiles(value)
+      })
+      .catch(showNotice.error)
+    return () => {
+      active = false
+    }
+  }, [open])
+
   useImperativeHandle(ref, () => ({
-    open: () => setOpen(true),
+    open: () => {
+      setIncludesProfiles(null)
+      setOpen(true)
+    },
     close: () => setOpen(false),
   }))
 
@@ -129,24 +146,15 @@ export function BackupViewer({ ref }: { ref?: Ref<DialogRef> }) {
           }}
         >
           <Typography variant="subtitle1">
-            {t('settings.modals.backup.auto.title')}
-          </Typography>
-          <List disablePadding sx={{ '.MuiListItem-root': { px: 0 } }}>
-            <AutoBackupSettings />
-          </List>
-        </Stack>
-
-        <Stack
-          spacing={1}
-          sx={{
-            border: (theme) => `1px solid ${theme.palette.divider}`,
-            borderRadius: 2,
-            p: 2,
-          }}
-        >
-          <Typography variant="subtitle1">
             {t('settings.modals.backup.manual.title')}
           </Typography>
+          {includesProfiles !== null && (
+            <Typography variant="body2" color="text.secondary">
+              {includesProfiles
+                ? t('settings.modals.backup.scope.full')
+                : t('settings.modals.backup.scope.settings')}
+            </Typography>
+          )}
           <List disablePadding sx={{ '.MuiListItem-root': { px: 0 } }}>
             {(
               [
@@ -160,7 +168,7 @@ export function BackupViewer({ ref }: { ref?: Ref<DialogRef> }) {
                       variant="contained"
                       size="small"
                       loading={busyAction === 'local'}
-                      disabled={localImporting}
+                      disabled={localImporting || includesProfiles === null}
                       onClick={() => handleBackup('local')}
                     >
                       {t('settings.modals.backup.actions.backup')}
@@ -196,6 +204,7 @@ export function BackupViewer({ ref }: { ref?: Ref<DialogRef> }) {
                       variant="contained"
                       size="small"
                       loading={busyAction === 'webdav'}
+                      disabled={includesProfiles === null}
                       onClick={() => handleBackup('webdav')}
                     >
                       {t('settings.modals.backup.actions.backup')}

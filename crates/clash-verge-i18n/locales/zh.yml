@@ -91,3 +91,17 @@ tray:
     systemProxy: 系统代理
     tun: TUN
     profile: 订阅
+
+appUpdate:
+  busy: 正在检查或安装更新。
+  prompt: "当前版本 v{current}。{repository} 已发布 v{version}。是否下载、验证并安装？安装后将重启应用。"
+  channel: 本构建未配置签名更新，或更新来源与构建仓库不符。
+  manifest: 更新清单格式错误或缺少安装包。
+  target: 无法识别当前安装格式，或安装包与系统架构不匹配。
+  download: 更新下载失败。请检查网络连接和可用磁盘空间。
+  signature: 更新签名或签名中的文件名校验失败，已停止安装。
+  install: 授权已取消或安装失败。请检查系统提示和安装目录权限。
+  restart: 更新后未能自动重启，请手动重启应用。
+  manual: "可从 https://github.com/{repository}/releases 获取匹配的安装包。"
+  rollback: 安装和回滚均失败，请在重启前检查已安装的软件包和服务状态。
+  rollbackUnavailable: 无法下载回滚所需的当前版本安装包或签名，已停止安装。

@@ -93,8 +93,10 @@ pub fn proxy_aware_error(error: &anyhow::Error) -> CommandFailure {
 
 // Command modules
 pub mod app;
+mod app_update;
 pub mod backup;
 pub mod clash;
+pub mod dns_privacy;
 pub mod lightweight;
 pub mod listener;
 pub mod media_unlock_checker;
@@ -112,6 +114,7 @@ pub mod webdav;
 
 // Re-export all command functions for backwards compatibility
 pub use app::*;
+pub use app_update::*;
 pub use backup::*;
 pub use clash::*;
 pub use lightweight::*;
@@ -162,6 +165,13 @@ impl<T, E: std::fmt::Display> WithErrorCode<T> for Result<T, E> {
         // Alternate formatting expands the full `anyhow` context chain.
         self.map_err(|error| CommandFailure::coded(code, format_args!("{error:#}")))
     }
+}
+
+#[tauri::command]
+pub(crate) async fn subscription_sync(
+    action: crate::feat::subscription_sync::Action,
+) -> crate::feat::subscription_sync::Status {
+    crate::feat::subscription_sync::dispatch(action).await
 }
 
 #[cfg(test)]

@@ -64,7 +64,7 @@ interface ProfileExtra {
 
 interface ProfileItem {
   uid: string
-  type?: 'local' | 'remote' | 'merge' | 'script'
+  type?: IProfileItem['type']
   name?: string
   desc?: string
   file?: string

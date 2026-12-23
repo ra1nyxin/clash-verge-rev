@@ -13,6 +13,7 @@ use super::health::ServiceHealth;
 pub struct ServiceVersionReply {
     pub code: u16,
     pub message: String,
+    pub approved_core: bool,
     pub protocol: Option<ProtocolInfo>,
 }
 
@@ -21,7 +22,10 @@ pub struct ServiceVersionReply {
 pub enum ServiceVersionCheck {
     Ready,
     NeedsReinstall(String),
+    CoreUnavailable(String),
 }
+
+pub const CORE_REPAIR: &str = "Missing or mismatched approved core. Reinstall the service to repair it.";
 
 /// What a live probe of the currently-installed Service told us.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,22 +36,32 @@ pub enum CurrentServiceProbe {
     Unavailable,
 }
 
+impl ServiceVersionReply {
+    pub fn compatible(&self) -> bool {
+        self.code == 0
+            && self.protocol.as_ref().is_some_and(|info| {
+                info.build_version == clash_verge_service_ipc::VERSION
+                    && info.supports_client(ProtocolVersion::current(), MIN_REQUIRED_SERVICE_REVISION)
+            })
+    }
+}
+
 /// Decide whether the Service we reached speaks a protocol this client can use.
 pub fn classify_service_version_reply(reply: &ServiceVersionReply) -> ServiceVersionCheck {
     let client = ProtocolVersion::current();
-    if reply.code == 0
-        && reply
-            .protocol
-            .as_ref()
-            .is_some_and(|info| info.supports_client(client, MIN_REQUIRED_SERVICE_REVISION))
-    {
-        return ServiceVersionCheck::Ready;
+    if reply.compatible() {
+        return if reply.approved_core {
+            ServiceVersionCheck::Ready
+        } else {
+            ServiceVersionCheck::CoreUnavailable(CORE_REPAIR.into())
+        };
     }
 
     let detail = if reply.code == 0 {
         match reply.protocol.as_ref() {
             Some(info) => format!(
-                "client requires epoch {} revision >= {}, service reports epoch {} revision {} (build {})",
+                "client requires service {} and epoch {} revision >= {}, service reports epoch {} revision {} (build {})",
+                clash_verge_service_ipc::VERSION,
                 client.epoch,
                 MIN_REQUIRED_SERVICE_REVISION,
                 info.protocol.epoch,
@@ -69,10 +83,10 @@ pub fn classify_service_version_reply(reply: &ServiceVersionReply) -> ServiceVer
 
 /// Classify a version reply into the probe outcome used by [`classify_service_health`].
 pub fn probe_outcome(reply: &ServiceVersionReply) -> CurrentServiceProbe {
-    if classify_service_version_reply(reply) == ServiceVersionCheck::Ready {
-        CurrentServiceProbe::Ready
-    } else {
-        CurrentServiceProbe::VersionMismatch
+    match classify_service_version_reply(reply) {
+        ServiceVersionCheck::Ready => CurrentServiceProbe::Ready,
+        ServiceVersionCheck::NeedsReinstall(_) => CurrentServiceProbe::VersionMismatch,
+        ServiceVersionCheck::CoreUnavailable(_) => CurrentServiceProbe::Unavailable,
     }
 }
 
@@ -102,6 +116,7 @@ mod tests {
 
     fn ready_reply() -> ServiceVersionReply {
         ServiceVersionReply {
+            approved_core: true,
             code: 0,
             message: "ok".to_owned(),
             protocol: Some(ProtocolInfo::current()),
@@ -118,8 +133,31 @@ mod tests {
     }
 
     #[test]
+    fn outdated_build_even_with_matching_protocol_needs_reinstall() {
+        let mut reply = ready_reply();
+        let mut info = ProtocolInfo::current();
+        info.build_version = "2.5.4".to_owned();
+        reply.protocol = Some(info);
+        assert_eq!(probe_outcome(&reply), CurrentServiceProbe::VersionMismatch);
+    }
+
+    #[test]
+    fn unapproved_core_is_never_ready_and_offers_repair() {
+        let reply = ServiceVersionReply {
+            approved_core: false,
+            ..ready_reply()
+        };
+        let ServiceVersionCheck::CoreUnavailable(detail) = classify_service_version_reply(&reply) else {
+            panic!("the service must not start an unapproved core")
+        };
+        assert!(detail.contains("Reinstall"));
+        assert_eq!(probe_outcome(&reply), CurrentServiceProbe::Unavailable);
+    }
+
+    #[test]
     fn a_reply_without_protocol_information_needs_reinstall() {
         let reply = ServiceVersionReply {
+            approved_core: true,
             code: 0,
             message: "ok".to_owned(),
             protocol: None,
@@ -137,6 +175,7 @@ mod tests {
     #[test]
     fn a_nonzero_code_needs_reinstall() {
         let reply = ServiceVersionReply {
+            approved_core: true,
             code: 7,
             message: "nope".to_owned(),
             protocol: Some(ProtocolInfo::current()),
@@ -152,6 +191,7 @@ mod tests {
         let mut info = ProtocolInfo::current();
         info.protocol.epoch = info.protocol.epoch.wrapping_add(1);
         let reply = ServiceVersionReply {
+            approved_core: true,
             code: 0,
             message: "ok".to_owned(),
             protocol: Some(info),
@@ -172,6 +212,7 @@ mod tests {
         let mut info = ProtocolInfo::current();
         info.protocol.revision = revision;
         let reply = ServiceVersionReply {
+            approved_core: true,
             code: 0,
             message: "ok".to_owned(),
             protocol: Some(info),
@@ -190,6 +231,7 @@ mod tests {
         for protocol in [None, Some(old_epoch)] {
             for code in [0, 1] {
                 let reply = ServiceVersionReply {
+                    approved_core: true,
                     code,
                     message: "unsupported command".to_owned(),
                     protocol: protocol.clone(),

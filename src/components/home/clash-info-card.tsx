@@ -1,6 +1,7 @@
-import { DeveloperBoardOutlined } from '@mui/icons-material'
+import DeveloperBoardOutlined from '@mui/icons-material/DeveloperBoardOutlined'
 import { Divider, Stack, Typography } from '@mui/material'
-import { useMemo } from 'react'
+import { useInViewport } from 'ahooks'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useClash } from '@/hooks/use-clash'
@@ -9,8 +10,8 @@ import {
   useClashConfigData,
   useRulesData,
   useSystemData,
-  useUptimeData,
 } from '@/providers/app-data-context'
+import { getAppUptime } from '@/services/cmds'
 
 import { EnhancedCard } from './enhanced-card'
 
@@ -22,17 +23,56 @@ const formatUptime = (uptimeMs: number) => {
   return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
 }
 
+const AppUptime = () => {
+  const labelRef = useRef<HTMLSpanElement>(null)
+  const [inViewport] = useInViewport(labelRef)
+  const { windowVisible } = useSystemData()
+  const [uptime, setUptime] = useState<number>()
+
+  useEffect(() => {
+    if (!inViewport || !windowVisible) return
+
+    let disposed = false
+    let timer: ReturnType<typeof setInterval> | undefined
+    const calibrate = async () => {
+      const baseline = await getAppUptime().catch(() => undefined)
+      if (disposed || baseline === undefined) return
+      setUptime(baseline)
+      const start = Date.now()
+      let previous = start
+      timer = setInterval(() => {
+        const now = Date.now()
+        // A sleeping OS can suspend timers without hiding the WebView.
+        if (now < previous || now - previous > 3000) {
+          clearInterval(timer)
+          void calibrate()
+          return
+        }
+        previous = now
+        setUptime(baseline + now - start)
+      }, 1000)
+    }
+    void calibrate()
+    return () => {
+      disposed = true
+      clearInterval(timer)
+    }
+  }, [inViewport, windowVisible])
+
+  return (
+    <span ref={labelRef}>
+      {uptime === undefined ? '-' : formatUptime(uptime)}
+    </span>
+  )
+}
+
 export const ClashInfoCard = () => {
   const { t } = useTranslation()
   const { version: clashVersion } = useClash()
   const { clashConfig } = useClashConfigData()
   const displayedMixedPort = useDisplayedMixedPort()
   const { rules } = useRulesData()
-  const { uptime } = useUptimeData()
   const { systemProxyAddress } = useSystemData()
-
-  // 使用useMemo缓存格式化后的uptime，避免频繁计算
-  const formattedUptime = useMemo(() => formatUptime(uptime), [uptime])
 
   // 使用备忘录组件内容，减少重新渲染
   const cardContent = useMemo(() => {
@@ -72,7 +112,7 @@ export const ClashInfoCard = () => {
             {t('home.components.clashInfo.fields.uptime')}
           </Typography>
           <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-            {formattedUptime}
+            <AppUptime />
           </Typography>
         </Stack>
         <Divider />
@@ -91,7 +131,6 @@ export const ClashInfoCard = () => {
     clashVersion,
     displayedMixedPort,
     t,
-    formattedUptime,
     rules.length,
     systemProxyAddress,
   ])

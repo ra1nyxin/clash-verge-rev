@@ -1,10 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
 import dayjs from 'dayjs'
 
-import type { CommandFailure } from '@/services/notice-service'
 import { showNotice } from '@/services/notice-service'
 import type { ProxyViewV1 } from '@/types/proxy-view'
 import { debugLog } from '@/utils/debug'
+
+export async function checkAppUpdate() {
+  return invoke<boolean>('check_app_update')
+}
 
 export async function copyClashEnv() {
   return invoke<void>('copy_clash_env')
@@ -290,6 +293,14 @@ export async function getNetworkInterfacesInfo() {
   return invoke<INetworkInterface[]>('get_network_interfaces_info')
 }
 
+export async function backupIncludesProfiles() {
+  return invoke<boolean>('backup_includes_profiles')
+}
+
+export async function previewBackup(filename: string, webdav: boolean) {
+  return invoke<IBackupScope>('preview_backup', { filename, webdav })
+}
+
 export async function createWebdavBackup() {
   return invoke<void>('create_webdav_backup')
 }
@@ -306,12 +317,18 @@ export async function deleteLocalBackup(filename: string) {
   return invoke<void>('delete_local_backup', { filename })
 }
 
-export async function restoreWebDavBackup(filename: string) {
-  return invoke<void>('restore_webdav_backup', { filename })
+export async function restoreWebDavBackup(
+  filename: string,
+  expected: IBackupScope,
+) {
+  return invoke<void>('restore_webdav_backup', { filename, expected })
 }
 
-export async function restoreLocalBackup(filename: string) {
-  return invoke<void>('restore_local_backup', { filename })
+export async function restoreLocalBackup(
+  filename: string,
+  expected: IBackupScope,
+) {
+  return invoke<void>('restore_local_backup', { filename, expected })
 }
 
 export async function importLocalBackup(source: string) {
