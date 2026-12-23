@@ -184,10 +184,14 @@ test('two bundles for the same architecture and format abort collection', (t) =>
   assert.throws(() => invoke('collect', target), /Expected exactly one/)
 })
 
-function stageAll(t, run = '1000', version = '2.7.1', keys) {
+function stageAll(
+  t,
+  { run = '1000', version = '2.7.1', keys, signed = true } = {},
+) {
   const buildDir = build(t, 'alice/test')
   const { cwd, invoke, env } = buildDir
   env.GITHUB_RUN_NUMBER = run
+  if (!signed) env.TAURI_SIGNING_PUBLIC_KEY = ''
   if (keys) {
     env.TAURI_SIGNING_PUBLIC_KEY = keys.env.TAURI_SIGNING_PUBLIC_KEY
     writeFileSync(join(cwd, 'test.key'), keys.read('test.key'))
@@ -197,7 +201,9 @@ function stageAll(t, run = '1000', version = '2.7.1', keys) {
     bundle(
       cwd,
       target,
-      files.map((file) => file.replace('2.7.1', version)),
+      files
+        .filter((file) => signed || !file.endsWith('.app.tar.gz'))
+        .map((file) => file.replace('2.7.1', version)),
     )
     invoke('collect', target)
   }
@@ -296,6 +302,18 @@ test('a non-dev run is refused before trying to access any signing credentials',
   const { invoke, env } = build(t, 'alice/test')
   env.GITHUB_REF = 'refs/heads/main'
   assert.throws(() => invoke('sign'), /requires refs\/heads\/dev/)
+  env.TAURI_SIGNING_PUBLIC_KEY = ''
+  assert.throws(() => invoke('installers'), /requires refs\/heads\/dev/)
+})
+
+test('invalid or incomplete signing settings cannot fall back to installers', (t) => {
+  const { invoke, env } = build(t, 'alice/test')
+  assert.throws(() => invoke('sign'), /Expected a Tauri private key/)
+  assert.throws(() => invoke('installers'), /require verification/)
+  env.TAURI_SIGNING_PUBLIC_KEY = '   '
+  assert.throws(() => invoke('configure'), /Invalid Tauri public key/)
+  env.TAURI_SIGNING_PUBLIC_KEY = ''
+  assert.throws(() => invoke('manifest'), /Expected a Tauri public key/)
 })
 
 test('the signer rejects bundles from another fork or changed since collection', (t) => {
@@ -456,6 +474,48 @@ async function deploy(release, remote) {
   )
 }
 
+test('unsigned builds publish only installers and leave the update channel alone', async (t) => {
+  const remote = github()
+  await deploy(candidate(t, '999', '2.6.63937'), remote)
+  const previousHead = remote.head
+  const previousDownloads = new Map(remote.downloads)
+  const release = stageAll(t, { signed: false })
+  const request = remote.fetch
+  remote.fetch = (url, options) => {
+    assert.doesNotMatch(
+      url,
+      /autobuild-updates|latest\.json|git\/(trees|commits|refs)/,
+    )
+    return request(url, options)
+  }
+  const { plugins } = JSON.parse(release.read('src-tauri/tauri.conf.json'))
+  assert.ok(!plugins.updater && !plugins.autobuild)
+  await deploy(release, remote)
+  assert.equal(remote.head, previousHead)
+  assert.equal(remote.latest.version, '2.6.63937')
+  for (const [url, digest] of previousDownloads)
+    assert.equal(remote.downloads.get(url), digest)
+  const added = [...remote.downloads.keys()].filter(
+    (url) => !previousDownloads.has(url),
+  )
+  assert.equal(added.length, 10)
+  for (const url of added) assert.match(url, /\.(exe|dmg|deb|rpm)$/)
+  assert.ok(!existsSync(join(release.cwd, 'latest.json')))
+  assert.ok(!existsSync(join(release.cwd, 'staging/manifest.json')))
+})
+
+test('unsigned publishing rejects altered installers before creating a release', async (t) => {
+  const release = stageAll(t, { signed: false })
+  writeFileSync(
+    join(
+      release.cwd,
+      'staging/x86_64-pc-windows-msvc/clash-2.7.1-x64-setup.exe',
+    ),
+    'altered',
+  )
+  await assert.rejects(deploy(release, github()), /receipt mismatch/)
+})
+
 test('Autobuild publishes all signed downloads before enabling manual updates', async (t) => {
   const remote = github()
   const release = stageAll(t)
@@ -474,7 +534,7 @@ test('Autobuild publishes all signed downloads before enabling manual updates', 
 })
 
 function candidate(t, run, version, keys) {
-  const release = stageAll(t, run, version, keys)
+  const release = stageAll(t, { run, version, keys })
   sign(release)
   return release
 }

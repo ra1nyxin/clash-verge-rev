@@ -30,15 +30,15 @@ if (
 }
 const version = `2.${minor}.${(run % 1000) * 64 + attempt}`
 
+const signed = !!process.env.TAURI_SIGNING_PUBLIC_KEY
+
 function channel() {
   const repository = process.env.GITHUB_REPOSITORY
   const pubkey = process.env.TAURI_SIGNING_PUBLIC_KEY?.trim()
-  if (
-    !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(repository) ||
-    !pubkey
-  ) {
-    throw new Error('Expected a repository and a Tauri public key')
-  }
+  if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(repository))
+    throw new Error('Expected a repository')
+  if (!signed) return { repository }
+  if (!pubkey) throw new Error('Invalid Tauri public key')
   const encoded = Buffer.from(pubkey, 'base64')
   const lines = encoded.toString('utf8').trim().split(/\r?\n/)
   const key = Buffer.from(lines[1] ?? '', 'base64')
@@ -63,7 +63,12 @@ function configure() {
   execFileSync(process.execPath, [script, version], { stdio: 'inherit' })
   const path = 'src-tauri/tauri.conf.json'
   const config = JSON.parse(readFileSync(path))
-  Object.assign(config.plugins, { updater, autobuild: { repository } })
+  if (updater) {
+    Object.assign(config.plugins, { updater, autobuild: { repository } })
+  } else {
+    delete config.plugins.updater
+    delete config.plugins.autobuild
+  }
   writeFileSync(path, JSON.stringify(config, null, 2))
 }
 
@@ -111,8 +116,14 @@ function packages(target) {
     ]
   }
   const suffix = arch === 'aarch64' ? 'aarch64' : 'x64'
+  const dmg = {
+    dir: 'dmg',
+    suffix: `_${version}_${suffix}.dmg`,
+    name: `${name}.dmg`,
+  }
+  if (!signed) return [dmg]
   return [
-    { dir: 'dmg', suffix: `_${version}_${suffix}.dmg`, name: `${name}.dmg` },
+    dmg,
     {
       dir: 'dmg',
       suffix: `_${version}_${suffix}.app.tar.gz`,
@@ -143,7 +154,10 @@ function collect(target) {
   const { repository, updater } = channel()
   if (
     version !== builtVersion ||
-    repository !== plugins.autobuild?.repository ||
+    !isDeepStrictEqual(
+      plugins.autobuild,
+      updater ? { repository } : undefined,
+    ) ||
     !isDeepStrictEqual(plugins.updater, updater)
   )
     throw new Error('Build channel mismatch')
@@ -162,6 +176,20 @@ function collect(target) {
   writeFileSync(`${output}/build.json`, JSON.stringify(receipt(target)))
 }
 
+function prepareAssets() {
+  for (const target of targets) {
+    const collected = JSON.parse(readFileSync(`staging/${target}/build.json`))
+    if (!isDeepStrictEqual(collected, receipt(target)))
+      throw new Error(`Build receipt mismatch for ${target}`)
+  }
+  mkdirSync('release-assets')
+  for (const target of targets) {
+    for (const { name } of packages(target)) {
+      copyFileSync(`staging/${target}/${name}`, `release-assets/${name}`)
+    }
+  }
+}
+
 function sign() {
   if (
     !process.env.TAURI_SIGNING_PRIVATE_KEY ||
@@ -169,24 +197,13 @@ function sign() {
   ) {
     throw new Error('Expected a Tauri private key in the signing environment')
   }
-  for (const target of targets) {
-    const collected = JSON.parse(readFileSync(`staging/${target}/build.json`))
-    if (!isDeepStrictEqual(collected, receipt(target)))
-      throw new Error(`Build receipt mismatch for ${target}`)
-  }
+  prepareAssets()
   const tauri = fileURLToPath(import.meta.resolve('@tauri-apps/cli/tauri.js'))
   const signFile = (path) =>
     execFileSync(process.execPath, [tauri, 'signer', 'sign', path], {
       stdio: 'ignore',
     })
-  mkdirSync('release-assets')
-  for (const target of targets) {
-    for (const { name } of packages(target)) {
-      const path = `release-assets/${name}`
-      copyFileSync(`staging/${target}/${name}`, path)
-      signFile(path)
-    }
-  }
+  for (const { name } of files) signFile(`release-assets/${name}`)
   const signatures = files.map(({ name }) =>
     readFileSync(`release-assets/${name}.sig`, 'utf8').trim(),
   )
@@ -256,10 +273,10 @@ function manifest() {
 
 const [, , command] = process.argv
 if (
-  (command === 'sign' || command === 'manifest') &&
+  ['sign', 'manifest', 'installers'].includes(command) &&
   process.env.GITHUB_REF !== 'refs/heads/dev'
 ) {
-  throw new Error('Autobuild signing requires refs/heads/dev')
+  throw new Error('Autobuild publishing requires refs/heads/dev')
 }
 if (
   command !== 'sign' &&
@@ -269,7 +286,13 @@ if (
 ) {
   throw new Error('Signing credentials must be scoped to the sign step')
 }
-if (command === 'version') {
+if (['sign', 'manifest'].includes(command) && !signed)
+  throw new Error('Expected a Tauri public key')
+if (command === 'installers') {
+  if (signed) throw new Error('Signed builds require verification')
+  prepareAssets()
+  console.log(version)
+} else if (command === 'version') {
   console.log(version)
 } else if (command === 'configure') {
   configure()

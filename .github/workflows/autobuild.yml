@@ -116,7 +116,7 @@ jobs:
           bash .github/scripts/retry-command --timeout-seconds 900 -- \
             pnpm run prebuild ${{ matrix.target }}
 
-      - name: Configure repository, public key and version
+      - name: Configure version and optional update channel
         run: node scripts/release/autobuild.mjs configure
 
       - name: Build native bundles
@@ -126,7 +126,7 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=4096'
         run: pnpm tauri build --target ${{ matrix.target }}
 
-      - name: Verify macOS disk image and prepare app archive
+      - name: Verify macOS disk image and prepare optional update archive
         if: runner.os == 'macOS'
         run: bash .github/scripts/verify-macos-app target/${{ matrix.target }}/release/bundle/dmg/*.dmg
 
@@ -215,7 +215,7 @@ jobs:
     if: github.ref == 'refs/heads/dev' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: autobuild-signing
+    environment: ${{ vars.TAURI_SIGNING_PUBLIC_KEY != '' && 'autobuild-signing' || 'autobuild-installers' }}
     permissions:
       contents: write
     steps:
@@ -231,6 +231,7 @@ jobs:
           test "$head" = "$GITHUB_SHA"
 
       - uses: pnpm/action-setup@v6.0.10
+        if: env.TAURI_SIGNING_PUBLIC_KEY != ''
         with:
           run_install: false
 
@@ -240,6 +241,7 @@ jobs:
           package-manager-cache: false
 
       - name: Install locked signer
+        if: env.TAURI_SIGNING_PUBLIC_KEY != ''
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@v8
@@ -249,12 +251,13 @@ jobs:
           path: staging/
 
       - name: Sign all packages and manifest
+        if: env.TAURI_SIGNING_PUBLIC_KEY != ''
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node scripts/release/autobuild.mjs sign
 
-      - name: Verify, publish versioned assets and advance manifest
+      - name: Verify and publish release assets and any signed update
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/release/publish.mjs

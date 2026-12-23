@@ -12,18 +12,23 @@ export async function publish(cwd, { GH_TOKEN, ...env }, request = fetch) {
     throw new Error('Expected a GitHub token and commit SHA')
 
   const script = fileURLToPath(new URL('./autobuild.mjs', import.meta.url))
-  execFileSync(process.execPath, [script, 'manifest'], {
-    cwd,
-    env,
-    stdio: 'inherit',
-  })
-  const content = readFileSync(join(cwd, 'latest.json'), 'utf8')
-  const { version } = JSON.parse(content)
+  const signed = !!env.TAURI_SIGNING_PUBLIC_KEY
+  const output = execFileSync(
+    process.execPath,
+    [script, signed ? 'manifest' : 'installers'],
+    {
+      cwd,
+      env,
+      encoding: 'utf8',
+    },
+  )
+  const content = signed ? readFileSync(join(cwd, 'latest.json'), 'utf8') : null
+  const version = signed ? JSON.parse(content).version : output.trim()
   const tag = `autobuild-${version}`
   const directory = join(cwd, 'release-assets')
   const files = readdirSync(directory)
-  // manifest verified all twelve expected files and their signatures.
-  if (files.length !== 24) throw new Error('Unexpected release files')
+  if (files.length !== (signed ? 24 : 10))
+    throw new Error('Unexpected release files')
 
   async function api(path, method = 'GET', data) {
     const upload = Buffer.isBuffer(data)
@@ -59,7 +64,7 @@ export async function publish(cwd, { GH_TOKEN, ...env }, request = fetch) {
 
   // Pin the version read and the new commit to the same parent. A competing
   // publisher cannot be overwritten by a late, non-fast-forward ref update.
-  const parent = (await api(`git/ref/${branch}`))?.object.sha
+  const parent = signed ? (await api(`git/ref/${branch}`))?.object.sha : null
   if (parent) {
     const current = await api(`contents/latest.json?ref=${parent}`)
     const previous = JSON.parse(
@@ -80,7 +85,9 @@ export async function publish(cwd, { GH_TOKEN, ...env }, request = fetch) {
     tag_name: tag,
     target_commitish: GITHUB_SHA,
     name: `Clash Verge Rev AutoBuild ${version}`,
-    body: `构建提交 ${GITHUB_SHA}。未集成更新器的旧版需先手动覆盖安装一次。`,
+    body: signed
+      ? `构建提交 ${GITHUB_SHA}。未集成更新器的旧版需先手动覆盖安装一次。`
+      : `构建提交 ${GITHUB_SHA}。此版本不含应用内更新，请手动下载安装。`,
     draft: true,
     prerelease: true,
   })
@@ -121,6 +128,8 @@ export async function publish(cwd, { GH_TOKEN, ...env }, request = fetch) {
   checkAssets(await api(`releases/${id}`), true)
   await requireDevHead()
   checkAssets(await api(`releases/${id}`, 'PATCH', { draft: false }), false)
+
+  if (!signed) return
 
   const tree = await api('git/trees', 'POST', {
     tree: [{ path: 'latest.json', mode: '100644', type: 'blob', content }],

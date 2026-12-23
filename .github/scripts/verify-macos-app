@@ -14,5 +14,7 @@ trap 'hdiutil detach "$mount_point"' EXIT
 
 app="Clash Verge.app"
 codesign --verify --deep --strict --verbose=2 "$mount_point/$app"
-# Ship the same signed app in both release formats.
-COPYFILE_DISABLE=1 tar -czf "${dmg%.dmg}.app.tar.gz" -C "$mount_point" "$app"
+if [[ -n "${TAURI_SIGNING_PUBLIC_KEY:-}" ]]; then
+  # Ship the same signed app in both release formats.
+  COPYFILE_DISABLE=1 tar -czf "${dmg%.dmg}.app.tar.gz" -C "$mount_point" "$app"
+fi

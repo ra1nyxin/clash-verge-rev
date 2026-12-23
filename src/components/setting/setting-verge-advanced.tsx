@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 
 import { DialogRef, TooltipIcon } from '@/components/base'
 import {
-  checkAppUpdate,
   exitApp,
   exportDiagnosticInfo,
   openAppDir,
@@ -16,6 +15,7 @@ import {
 import { showNotice } from '@/services/notice-service'
 import { version } from '@root/package.json'
 
+import { AppUpdateSetting } from './mods/app-update'
 import { BackupViewer } from './mods/backup-viewer'
 import { ConfigViewer } from './mods/config-viewer'
 import { LayoutViewer } from './mods/layout-viewer'
@@ -133,20 +133,7 @@ const SettingVergeAdvanced = ({ onError: _ }: Props) => {
         }
       ></SettingItem>
 
-      <SettingItem
-        label={t('settings.components.verge.advanced.fields.checkUpdates')}
-        onClick={async () => {
-          try {
-            if (await checkAppUpdate()) {
-              showNotice.info(
-                'settings.components.verge.advanced.notifications.latestVersion',
-              )
-            }
-          } catch (error) {
-            showNotice.error(error)
-          }
-        }}
-      />
+      <AppUpdateSetting />
 
       <SettingItem
         label={t('settings.components.verge.advanced.fields.vergeVersion')}
